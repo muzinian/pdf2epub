@@ -209,6 +209,21 @@ class ExternalTests(unittest.TestCase):
                         )
                     )
 
+    def test_pixel_edges_round_trip_without_enlarging_the_crop(self):
+        for dpi in (96, 126, 180, 216, 300):
+            scale = dpi / 72
+            for n in range(1, 2500):
+                box = Rect(n / scale, 0, (n + 1) / scale, 1)
+                self.assertEqual(box.pixels(dpi)[::2], (n, n + 1))
+        self.assertEqual(Rect(0.99, 2.1, 3.01, 4.9).pixels(72), (0, 2, 4, 5))
+
+    def test_snapping_never_collapses_positive_axes_or_expands_empty_ones(self):
+        from math import nextafter
+
+        lo, hi = nextafter(1.0, 0.0), nextafter(1.0, 2.0)
+        self.assertEqual(Rect(lo, 0.4, hi, 0.4).pixels(72), (0, 0, 2, 0))
+        self.assertEqual(Rect(1.4, lo, 1.4, hi).pixels(72), (1, 0, 1, 2))
+
     def test_invalid_rectangle(self):
         for left in [float("nan"), float("inf"), 2]:
             with self.assertRaises(ValueError):

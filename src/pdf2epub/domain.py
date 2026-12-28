@@ -1,7 +1,7 @@
 """Page coordinates in points. Document blocks never contain output markup."""
 
 from dataclasses import dataclass, field
-from math import ceil, floor, isfinite
+from math import ceil, floor, isfinite, ulp
 
 
 @dataclass(frozen=True)
@@ -28,13 +28,26 @@ class Rect:
     def pixels(self, dpi):
         if not isfinite(dpi) or dpi <= 0:
             raise ValueError("Invalid DPI")
-        d = dpi / 72
-        return (
-            floor(self.left * d),
-            floor(self.top * d),
-            ceil(self.right * d),
-            ceil(self.bottom * d),
-        )
+
+        def scaled(value):
+            # Dividing an integer edge by scale and multiplying back can miss
+            # the original pixel by one floating-point step.
+            pixel = value * (dpi / 72)
+            nearest = round(pixel)
+            return nearest if abs(pixel - nearest) <= ulp(pixel) else pixel
+
+        def interval(start, end):
+            lo = floor(scaled(start))
+            if start == end:
+                return lo, lo
+            hi = ceil(scaled(end))
+            if lo == hi:
+                return floor(start * (dpi / 72)), ceil(end * (dpi / 72))
+            return lo, hi
+
+        left, right = interval(self.left, self.right)
+        top, bottom = interval(self.top, self.bottom)
+        return left, top, right, bottom
 
 
 @dataclass(frozen=True)
