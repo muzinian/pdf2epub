@@ -1,0 +1,41 @@
+# pdf2epub
+
+将带文字层的 PDF 转为 EPUB。每本书使用单独目录，原 PDF 只读。内置 generic 适用于单栏正文，阅读顺序不确定时保留图像。复杂公式、跨页段落和多栏页面需要抽查。程序不运行 OCR。
+
+## 从仓库根目录开始
+
+```sh
+cd src
+python3 -B -m pdf2epub ~/books/example/book.pdf
+python3 -B -m pdf2epub ~/books/example/book.pdf -o ~/books/example/review.epub
+python3 -B -m pdf2epub --verify ~/books/example/review.epub
+python3 -B -m unittest discover -s tests
+```
+
+默认输出在 PDF 旁。同名文件存在时交互确认，非交互调用返回 3。可用 -o 另存或用 --overwrite 明确授权覆盖。--reference 指定独立的基准 EPUB，严格比较解压后的条目名与内容，忽略 ZIP 元数据和 OPF 修改时间。发布前检查失败不会替换旧成品。
+
+## 多轮修订
+
+- 加 --prepare-only 只分析并准备配置。在 PDF 旁的 .pdf2epub 中查看 analysis.json 和 report.json。保留已有 configs/插件ID.toml，人工调整后重跑原命令。
+- 默认使用 generic。--plugin 指定可信的 Python 文件或含 __init__.py 的目录。插件在当前进程运行，可访问本地文件。绑定仅记录选择，后续调用仍需传入路径。切换已有绑定时加 --bind，成功发布才更新绑定。
+- 临时渲染目录默认随任务结束清理。--work 选择独立空目录以便复用，同一目录只用于同一 PDF，使用后自行清理。
+- 确认不再修订时可执行 `python3 -B -m pdf2epub ~/books/example/book.pdf --clean`。这会删除该书已识别的 .pdf2epub，包括人工配置和其中的本地插件。外部插件、外部工作目录、原 PDF 和 EPUB 保留。
+
+## 校验
+
+结构检查始终运行。-C0 只保留基础和插件必需项，默认 -C1 增加正文与图像解码，-C2 再加原文和版面检查，-C3 增加裁剪与 Calibre。可重复传入 --pass，例如 --pass source --pass crop。独立 --verify 也可同时提供原 PDF 和插件，缺少必要证据的检查标记 SKIP。启发式警告供人工复核。
+
+## 插件开发
+
+外部插件从 pdf2epub.api 导入类型，声明 api_version = 2、id、generate_config 和 compile。配置由插件解释。可调用 context.compile_generic() 局部修订，或返回自建 Compilation。引擎统一解析引用、打包、校验与发布。编译上下文另提供 source、scratch、jobs 和 prepare_region_tool 供批量图像处理使用。参见[可运行样例](src/tests/plugins/)、[架构设计](src/ARCHITECTURE.md)和[术语表](GLOSSARY.md)。
+
+## 本机依赖
+
+| 组件 | 用途与查找位置 |
+| --- | --- |
+| Python 3.11 或更新版本 | 主流程使用标准库及系统词典 `/usr/share/dict/words` |
+| Swift、PDFKit、clang++ | 读取书签、构建 C++17 图像处理工具 |
+| libpng 和 libjpeg | 默认从 `/opt/homebrew` 的 include 和 lib 子目录读取，可设置 `BREW_PREFIX` |
+| Calibre 9.18.0 | 使用随附的 Poppler、calibre-debug 内的 Pillow、Pygments 和可选的 Calibre 检查器，默认目录为 `/Applications/calibre.app/Contents`，可设置 `CALIBRE_CONTENTS` |
+
+程序不会安装软件。Calibre 校验使用工作目录内的独立配置。不同版本的 Poppler、压缩库和词典可能改变排版、图像字节或断词结果。
