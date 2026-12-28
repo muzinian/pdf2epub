@@ -138,4 +138,5 @@ class ConversionReport:
     records: list[dict] = field(default_factory=list)
 
     def warn(self, page, reason, **details):
+        details.setdefault("severity", "warning")
         self.findings.append(dict(page=page, reason=reason, **details))

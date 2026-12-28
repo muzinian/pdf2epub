@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from .configuration import read_config, setting_warning, ignore_unknown
 from .domain import RawDocument, Rect, Source
 from .publication import Compilation, LogicalDocument, Reference, Resource, Symbol
 
@@ -55,6 +56,9 @@ class UnsupportedLayout(Exception):
 
 
 __all__ = [
+    "read_config",
+    "setting_warning",
+    "ignore_unknown",
     "ConfigContext",
     "CompileContext",
     "CheckContext",

@@ -6,7 +6,7 @@ from dataclasses import asdict, replace
 from hashlib import sha256
 from pathlib import Path
 
-import tomllib
+from .configuration import config_warnings, validate_config
 
 from . import imaging, pdf
 from .api import (
@@ -40,7 +40,9 @@ def config_for(root, state, plugin, context, report):
     ):
         raise ValueError("Unsafe or conflicting plugin configuration path")
     if path.exists():
-        return path, path.read_bytes()
+        data = path.read_bytes()
+        validate_config(data, plugin, path, report)
+        return path, data
     old = root / "book.toml"
     if (
         old.exists()
@@ -48,6 +50,9 @@ def config_for(root, state, plugin, context, report):
         and plugin.id not in state.get("configs", {})
     ):
         data = old.read_bytes()
+        validate_config(data, plugin, old, report)
+    elif context is None:
+        return None  # First use requires analysis to generate a configuration.
     else:
         if plugin.id in state.get("configs", {}) or state.get("plugin") == plugin.id:
             report.warn(
@@ -58,7 +63,7 @@ def config_for(root, state, plugin, context, report):
         data = plugin.generate_config(context)
         if not isinstance(data, bytes):
             raise ValueError("generate_config must return TOML bytes")
-        tomllib.loads(data.decode())
+        validate_config(data, plugin, path, report)
     with tempfile.NamedTemporaryFile(dir=configs) as f:
         f.write(data)
         f.flush()
@@ -123,12 +128,17 @@ def run(
             save_json(root / "metadata.json", state)
         report = ConversionReport()
         info = dict(requested_plugin=plugin.id, source_sha256=state["sha256"], degraded=False)
-        stage = "extraction"
+        stage = "configuration"
         # Migrate the legacy owner before another plugin can replace its binding.
         legacy = root / "book.toml"
         if legacy.exists() and "legacy_owner" not in state:
             state["legacy_owner"] = state.get("plugin")
         try:
+            configs = {}
+            existing = config_for(root, state, plugin, None, report)
+            if existing is not None:
+                configs[plugin.id] = existing
+            stage = "extraction"
             resources = inputs(plugin)
             with build_folder(root / "cache", work, state) as folder:
                 raw = replace(extract(source, folder, jobs, report), digest=state["sha256"])
@@ -145,7 +155,6 @@ def run(
                 save_json(root / "analysis.json", analysis)
                 render = renderer(source, raw, folder)
                 stage = "configuration"
-                configs = {}
 
                 def settings(compiler, data, stats):
                     if compiler.id not in configs:
@@ -175,7 +184,7 @@ def run(
                             source=source,
                             scratch=folder,
                             prepare_region_tool=None,
-                            warn=report.warn,
+                            warn=config_warnings(generic, configs[generic.id][0], report),
                         )
                     )
 
@@ -195,7 +204,7 @@ def run(
                                 scratch=folder,
                                 jobs=jobs,
                                 prepare_region_tool=lambda: imaging.compile_helper(folder),
-                                warn=report.warn,
+                                warn=config_warnings(plugin, configs[plugin.id][0], report),
                             )
                         )
                     except UnsupportedLayout as exc:
