@@ -6,22 +6,31 @@
 
 ```sh
 cd src
+python3 -B -m pdf2epub --doctor
 python3 -B -m pdf2epub ~/books/example/book.pdf
 python3 -B -m pdf2epub ~/books/example/book.pdf -o ~/books/example/review.epub
 python3 -B -m pdf2epub --verify ~/books/example/review.epub
 python3 -B -m unittest discover -s tests
 ```
 
+首次使用请先检查下方的 macOS 本机依赖。`--doctor` 单独运行，不读书籍、不加载插件、不安装依赖。必需工具失败时退出码为 1。部分插件需要的 pdftohtml 和系统词典缺失时仅提示 WARN。
+
 默认输出在 PDF 旁。同名文件存在时交互确认，非交互调用返回 3。可用 -o 另存或用 --overwrite 明确授权覆盖。--reference 指定独立的基准 EPUB，严格比较解压后的条目名与内容，忽略 ZIP 元数据和 OPF 修改时间。发布前检查失败不会替换旧成品。
 
 ## 多轮修订
 
 - 加 --prepare-only 只分析并准备配置。在 PDF 旁的 .pdf2epub 中查看 analysis.json 和 report.json。保留已有 configs/插件ID.toml，人工调整后重跑原命令。
-- 默认使用 generic。--plugin 指定可信的 Python 文件或含 __init__.py 的目录。插件在当前进程运行，可访问本地文件。绑定仅记录选择，后续调用仍需传入路径。切换已有绑定时加 --bind，成功发布才更新绑定。
-- 临时渲染目录默认随任务结束清理。--work 选择独立空目录以便复用，同一目录只用于同一 PDF，使用后自行清理。
+- 默认使用 generic。--plugin 指定可信的 Python 文件或含 __init__.py 的目录。插件在当前进程运行，可访问本地文件。绑定仅记录选择，后续调用仍需传入路径。已绑定专版却使用 generic 时会提示未应用该插件，继续转换并保留绑定。切换已有绑定时加 --bind，成功发布才更新绑定。
+- 临时渲染目录默认随任务结束清理。下一次构建会在锁内回收带有本书标识的中断缓存，保留无法确认归属的目录。--work 选择独立空目录以便复用，同一目录只用于同一 PDF，使用后自行清理。
 - 确认不再修订时可执行 `python3 -B -m pdf2epub ~/books/example/book.pdf --clean`。这会删除该书已识别的 .pdf2epub，包括人工配置和其中的本地插件。外部插件、外部工作目录、原 PDF 和 EPUB 保留。
 
 配置不是合法的 UTF-8 TOML 或插件不支持其 schema 时停止转换。按提示修复后重跑。单项错误仅影响相应设置，未知字段被忽略并告警，详情见 report.json。普通正文引用无法解析时保留文字并告警，必需人工目标失效时停止发布。
+
+## 如何阅读报告
+
+`.pdf2epub/report.json` 记录最近一次进入处理流程的尝试，`published.json` 只在成功发布时更新。仅分析和失败不会覆盖上次成功的证据。`--verify` 只采用与成品摘要匹配的发布记录，兼容旧版成功报告。`--clean` 会一并清理两份报告。
+
+`status` 区分 prepared、published 和 failed。`quality` 为 ok、warning、partial_fallback、generic_fallback 或 failed。局部或整书回退时 `degraded` 为 true。插件调用 `context.warn(page, reason, degraded=True)` 标记实际回退，普通提示只需提供页码和原因。检查 `effective_plugin` 了解实际编译器。
 
 ## 校验
 
@@ -45,7 +54,7 @@ python3 -B -m unittest discover -s tests
 
 | 组件 | 用途与查找位置 |
 | --- | --- |
-| Python 3.11 或更新版本 | 主流程使用标准库及系统词典 `/usr/share/dict/words` |
+| Python 3.11 或更新版本 | 主流程使用标准库，部分插件使用系统词典 `/usr/share/dict/words` |
 | Swift、PDFKit、clang++ | 读取书签、构建 C++17 图像处理工具 |
 | libpng 和 libjpeg | 默认从 `/opt/homebrew` 的 include 和 lib 子目录读取，可设置 `BREW_PREFIX` |
 | Calibre 9.18.0 | 使用随附的 Poppler、calibre-debug 内的 Pillow、Pygments 和可选的 Calibre 检查器，默认目录为 `/Applications/calibre.app/Contents`，可设置 `CALIBRE_CONTENTS` |
