@@ -65,7 +65,16 @@ def resolve(ref, targets, aliases, symbols, report):
     if ref.manual:
         if ref.manual in targets:
             return targets[ref.manual]
-        report.warn(None, "Invalid manual link", target=ref.manual)
+        if ref.required:
+            raise ValueError(
+                f"Missing required manual target {ref.manual} on page {ref.source_page}"
+            )
+        report.warn(
+            ref.source_page,
+            "Invalid manual link",
+            target=ref.manual,
+            action="try original destination",
+        )
     if ref.pdf:
         if ref.pdf in targets:
             if ref.position:
@@ -77,18 +86,33 @@ def resolve(ref, targets, aliases, symbols, report):
                     )
                     return targets[closest.name]
             return targets[ref.pdf]
-        report.warn(None, "Invalid PDF destination", target=ref.pdf)
+        report.warn(
+            ref.source_page,
+            "Invalid PDF destination",
+            target=ref.pdf,
+            action="try inferred destination",
+        )
     if ref.target in targets:
         return targets[ref.target]
     candidates = aliases.get(ref.alias)
     if candidates:
-        report.records.append(dict(alias=ref.alias, candidates=candidates, selected=candidates[0]))
+        if len(candidates) > 1:
+            report.records.append(
+                dict(
+                    page=ref.source_page,
+                    alias=ref.alias,
+                    candidates=candidates,
+                    selected=candidates[0],
+                )
+            )
         return targets[candidates[0]]
     if ref.fallback in targets:
         return targets[ref.fallback]
     if ref.required:
         raise ValueError(f"Missing required target: {ref}")
-    report.warn(None, "Unresolved optional reference", target=ref.target or ref.alias)
+    target = ref.alias or ref.target or ref.pdf or ref.manual
+    report.records.append(dict(kind="unresolved", page=ref.source_page, target=target))
+    report.warn(ref.source_page, "Unresolved optional reference", target=target, action="keep text")
     return None
 
 

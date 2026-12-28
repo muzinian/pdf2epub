@@ -28,6 +28,7 @@ class Reference:
     fallback: str = ""
     required: bool = False
     position: tuple | None = None
+    source_page: int | None = None
 
 
 @dataclass(frozen=True)

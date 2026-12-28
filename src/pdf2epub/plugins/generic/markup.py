@@ -79,7 +79,11 @@ def compile_document(doc, raw, render, dpi, report):
                         None,
                     )
                     links.append(
-                        Reference(pdf=dest, position=(int(dest[1:]), *point) if point else None)
+                        Reference(
+                            pdf=dest,
+                            source_page=n,
+                            position=(int(dest[1:]), *point) if point else None,
+                        )
                     )
                     text = f'<a href="ref:">{text}</a>'
                 else:
