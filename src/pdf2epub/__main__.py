@@ -85,6 +85,7 @@ def verify_existing(args, plugin, source, checks):
 
 def main():
     cli = argparse.ArgumentParser(description="Convert a PDF to EPUB 3")
+    cli.add_argument("--doctor", action="store_true", help="Check local dependencies without a PDF")
     cli.add_argument("source", nargs="?", type=Path)
     cli.add_argument("--pdf", type=Path)
     cli.add_argument("--work", type=Path)
@@ -102,6 +103,12 @@ def main():
     mode.add_argument("--prepare-only", action="store_true")
     mode.add_argument("--clean", action="store_true")
     args = cli.parse_args()
+    if args.doctor:
+        if len(sys.argv) != 2:
+            cli.error("Use --doctor alone")
+        from .doctor import diagnose
+
+        sys.exit(0 if diagnose() else 1)
     if args.source and args.pdf:
         cli.error("Specify either PDF or --pdf")
     source = args.source or args.pdf
