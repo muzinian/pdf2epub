@@ -175,12 +175,28 @@ def draft_for(output, source, root, state, *, original=None, reference=None):
         tmp.unlink(missing_ok=True)
 
 
+def reclaim_scratch(cache, sha):
+    """Called only with the source workspace locked. Leave unknown entries alone."""
+    for folder in cache.glob("scratch-*"):
+        if folder.is_symlink() or not folder.is_dir():
+            continue
+        owner = folder / ".pdf2epub-owner"
+        if owner.is_symlink() or not owner.is_file():
+            continue
+        if owner.stat().st_size == len(sha) and owner.read_bytes() == sha.encode():
+            shutil.rmtree(folder)
+
+
 @contextmanager
 def build_folder(cache, work, state):
+    if cache.is_dir():
+        reclaim_scratch(cache, state["sha256"])
     if work is None:
         cache.mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=cache) as scratch:
-            yield Path(scratch)
+        with tempfile.TemporaryDirectory(dir=cache, prefix="scratch-") as scratch:
+            folder = Path(scratch)
+            (folder / ".pdf2epub-owner").write_text(state["sha256"])
+            yield folder
         return
 
     work.mkdir(parents=True, exist_ok=True)

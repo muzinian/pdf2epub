@@ -217,6 +217,25 @@ class ExternalTests(unittest.TestCase):
             self.run_book(overwrite=True)
         self.assertEqual(json.loads(success.read_text())["quality"], "generic_fallback")
 
+    def test_only_owned_interrupted_cache_is_reclaimed(self):
+        self.run_book()
+        cache = self.root / "cache"
+        for name, marker in [
+            ("scratch-old", self.state()["sha256"]),
+            ("scratch-other", "0" * 64),
+            ("scratch-unknown", None),
+        ]:
+            folder = cache / name
+            folder.mkdir()
+            if marker:
+                (folder / ".pdf2epub-owner").write_text(marker)
+        (cache / "scratch-link").symlink_to(self.source.parent, target_is_directory=True)
+        self.run_book(prepare_only=True)
+        self.assertEqual(
+            {p.name for p in cache.iterdir()}, {"scratch-other", "scratch-unknown", "scratch-link"}
+        )
+        self.assertTrue(self.output.is_file())
+
     def test_legacy(self):
         self.run_book()
         p = self.root / "configs/text_fix.toml"
