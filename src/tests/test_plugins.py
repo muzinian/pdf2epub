@@ -224,6 +224,72 @@ class ExternalTests(unittest.TestCase):
         self.assertEqual(Rect(lo, 0.4, hi, 0.4).pixels(72), (0, 0, 2, 0))
         self.assertEqual(Rect(1.4, lo, 1.4, hi).pixels(72), (1, 0, 1, 2))
 
+    def test_invalid_configuration_keeps_previous_publication(self):
+        self.run_book(generic)
+        path = self.root / "configs/generic.toml"
+        original = self.state(), self.output.read_bytes()
+        self.scan.reset_mock()
+        for data in (b"[render", b"schema=true", b"schema=2", b"bad=1", b"\xff"):
+            path.write_bytes(data)
+            with self.assertRaisesRegex(ValueError, "generic.toml"):
+                self.run_book(generic, overwrite=True)
+            with self.assertRaisesRegex(ValueError, "generic.toml"):
+                self.run_book(generic, prepare_only=True)
+            finding = json.loads((self.root / "report.json").read_text())["findings"][-1]
+            self.assertEqual(finding["severity"], "error")
+            self.assertEqual(finding["path"], str(path))
+            self.assertEqual(path.read_bytes(), data)
+            self.assertEqual(original, (self.state(), self.output.read_bytes()))
+
+        self.scan.assert_not_called()
+
+    def test_field_warning_is_locatable(self):
+        self.run_book(generic, prepare_only=True)
+        path = self.root / "configs/generic.toml"
+        data = b"schema=1\n[render]\noutput_dpi=0\n"
+        path.write_bytes(data)
+        self.run_book(generic)
+        report = json.loads((self.root / "report.json").read_text())
+        finding = next(w for w in report["findings"] if w.get("field") == "render.output_dpi")
+        self.assertEqual(finding["path"], str(path))
+        self.assertEqual(finding["value"], 0)
+        self.assertEqual(finding["severity"], "warning")
+        self.assertTrue(finding["action"])
+        self.assertEqual(path.read_bytes(), data)
+
+    def test_field_errors_are_local(self):
+        from pdf2epub.processing import analyze
+        from pdf2epub.domain import Source
+
+        config = b"""schema=1
+[render]
+output_dpi=0
+unknown=true
+[[render.overrides]]
+page=1
+dpi=-1
+[[render.overrides]]
+page=2
+dpi=180
+extra=1
+"""
+        report = ConversionReport()
+        stats = analyze(self.raw)
+        rules = generic.prepare(self.raw, stats, config, report.warn)
+        for page, expected in [(1, stats["recommended_output_dpi"]), (2, 180)]:
+            self.assertEqual(
+                rules.output_dpi(Source(page, self.raw.pages[page - 1].bounds)), expected
+            )
+        self.assertEqual(
+            {w["field"] for w in report.findings},
+            {
+                "render.output_dpi",
+                "render.unknown",
+                "render.overrides[1].dpi",
+                "render.overrides[2].extra",
+            },
+        )
+
     def test_invalid_rectangle(self):
         for left in [float("nan"), float("inf"), 2]:
             with self.assertRaises(ValueError):

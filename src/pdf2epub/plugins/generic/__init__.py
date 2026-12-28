@@ -2,15 +2,16 @@
 
 import re
 
-import tomllib
+from ...configuration import ignore_unknown, read_config, setting_warning
 
 from .rules import Settings
 
 
-def _dpi(value):
-    if type(value) is not int or not 36 <= value <= 1200:
-        raise ValueError("output_dpi must be an integer between 36 and 1200")
-    return value
+config_schema = 1
+
+
+def valid_dpi(value):
+    return type(value) is int and 36 <= value <= 1200
 
 
 def generate_config(context):
@@ -21,50 +22,69 @@ def generate_config(context):
     ).encode()
 
 
-def prepare(raw, analysis, config):
-    data = tomllib.loads(config.decode())
-    if data.pop("schema", None) != 1:
-        raise ValueError("Expected generic configuration schema 1")
-    language = data.pop("language", "und")
+def prepare(raw, analysis, config, warn=None):
+    from ...domain import ConversionReport
+
+    warn = warn or ConversionReport().warn
+    data = read_config(config, config_schema)
+    ignore_unknown(data, {"schema", "language", "render"}, "", warn)
+    language = data.get("language", "und")
     if not isinstance(language, str) or not re.fullmatch("[a-zA-Z]{2,8}(-[a-zA-Z0-9]+)*", language):
-        raise ValueError("Invalid language tag")
-    render = data.pop("render", {})
-    if not isinstance(render, dict) or not isinstance(render.get("overrides", []), list):
-        raise ValueError("Expected [render] and optional [[render.overrides]]")
-    default = _dpi(render.pop("output_dpi", analysis["recommended_output_dpi"]))
+        setting_warning(warn, "language", language, "Invalid language tag", "use und")
+        language = "und"
+    render = data.get("render", {})
+    if not isinstance(render, dict):
+        setting_warning(warn, "render", render, "Expected table", "use recommended DPI")
+        render = {}
+    ignore_unknown(render, {"output_dpi", "overrides"}, "render.", warn)
+    default = render.get("output_dpi", analysis["recommended_output_dpi"])
+    if not valid_dpi(default):
+        setting_warning(
+            warn, "render.output_dpi", default, "Expected integer 36..1200", "use recommended DPI"
+        )
+        default = analysis["recommended_output_dpi"]
+    rows = render.get("overrides", [])
+    if not isinstance(rows, list):
+        setting_warning(warn, "render.overrides", rows, "Expected array", "ignore overrides")
+        rows = []
     overrides = {}
-    for entry in render.pop("overrides", []):
-        if not isinstance(entry, dict) or not {"page", "dpi"} <= entry.keys():
-            raise ValueError("Each render.overrides entry requires page and dpi")
-        n = entry.pop("page")
-        region = entry.pop("region", None)
-        dpi = _dpi(entry.pop("dpi"))
-        if type(n) is not int or not 1 <= n <= len(raw.pages) or entry:
-            raise ValueError(f"Invalid render override for page {n}")
-        if region is not None and (
+    for i, entry in enumerate(rows, 1):
+        path = f"render.overrides[{i}]"
+        if not isinstance(entry, dict):
+            setting_warning(warn, path, entry, "Expected table", "skip override")
+            continue
+        ignore_unknown(entry, {"page", "region", "dpi"}, path + ".", warn)
+        n, region, dpi = entry.get("page"), entry.get("region"), entry.get("dpi")
+        if type(n) is not int or not 1 <= n <= len(raw.pages):
+            setting_warning(warn, path + ".page", n, "Invalid physical page", "skip override")
+        elif region is not None and (
             type(region) is not int or not 1 <= region <= len(raw.pages[n - 1].graphics)
         ):
-            raise ValueError(f"Unknown region on page {n}")
-        if (n, region) in overrides:
-            raise ValueError(f"Duplicate render override for page {n}")
-        overrides[n, region] = dpi
-    if render or data:
-        raise ValueError(f"Unknown generic settings: {list(render) + list(data)}")
+            setting_warning(warn, path + ".region", region, "Unknown region", "skip override")
+        elif not valid_dpi(dpi):
+            setting_warning(warn, path + ".dpi", dpi, "Expected integer 36..1200", "skip override")
+        elif (n, region) in overrides:
+            setting_warning(warn, path, entry, "Duplicate override", "keep first valid rule")
+        else:
+            overrides[n, region] = dpi, path
 
     used = set()
 
     def validate_overrides(document, inspection, report):
-        if missing := overrides.keys() - used:
-            raise ValueError(f"Unused render overrides (page, region): {list(missing)}")
+        for key, (dpi, path) in overrides.items():
+            if key not in used:
+                setting_warning(
+                    warn, path, dpi, "No matching crop or superseded by region", "skip override"
+                )
 
     def resolution(source):
         page = raw.pages[source.page - 1]
-        used.add((page.number, None))
-        for i, box in enumerate(page.graphics, 1):
-            if source.box == box:
-                used.add((page.number, i))
-                return overrides.get((page.number, i), overrides.get((page.number, None), default))
-        return overrides.get((page.number, None), default)
+        region = next((i for i, box in enumerate(page.graphics, 1) if source.box == box), None)
+        for key in ((page.number, region), (page.number, None)):
+            if key in overrides:
+                used.add(key)
+                return overrides[key][0]
+        return default
 
     return Settings(analysis["body_height_pt"], language, resolution, validate_overrides)
 
@@ -80,11 +100,7 @@ def compile(context):
 
     report = ConversionReport()
     raw = context.raw_document
-    try:
-        rules = prepare(raw, context.analysis, context.config)
-    except (ValueError, UnicodeError) as exc:
-        context.warn(None, f"Invalid generic configuration, using defaults: {exc}")
-        rules = prepare(raw, context.analysis, generate_config(context))
+    rules = prepare(raw, context.analysis, context.config, context.warn)
     doc = compose(raw, rules, report)
     result = compile_document(doc, raw, context.render, rules.output_dpi, report)
     rules.validation(doc, None, report)

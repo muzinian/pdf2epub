@@ -173,13 +173,14 @@ page=1
 region=1
 dpi=360
 """
-        rules = generic.prepare(raw, analyze(raw), config)
+        report = ConversionReport()
+        rules = generic.prepare(raw, analyze(raw), config, report.warn)
         doc = compose(raw, rules, ConversionReport())
         self.assertEqual([b.kind for b in doc.pages[1]], ["image", "paragraph", "image"])
         self.assertEqual(doc.pages[1][-1].source.lines, (1, 2))
         self.assertEqual(rules.output_dpi(Source(1, bounds)), 288)
-        with self.assertRaisesRegex(ValueError, "Unused render"):
-            rules.validation(doc, None, None)
+        rules.validation(doc, None, None)
+        self.assertEqual(report.findings[0]["field"], "render.overrides[2]")
         self.assertEqual(rules.output_dpi(Source(1, image)), 360)
         rules.validation(doc, None, None)
 
