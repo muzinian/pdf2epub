@@ -1,0 +1,215 @@
+"""Exercise external entries with the same pipeline and linker as the CLI."""
+
+import ast
+import json
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from zipfile import ZipFile
+
+from pdf2epub import passes, pipeline
+from pdf2epub.api import Reference, Symbol, UnsupportedLayout
+from pdf2epub.domain import ConversionReport, Line, Link, Page, RawDocument, Rect
+from pdf2epub.epub.writer import link
+from pdf2epub.loader import load
+from pdf2epub.plugins import generic
+from pdf2epub.verify import verify
+from pdf2epub.workspace import clean_book
+
+EXAMPLES = Path(__file__).parent / "plugins"
+
+
+def fixture():
+    box = Rect(20, 50, 200, 70)
+    page = Rect(0, 0, 300, 500)
+
+    def single(n, text, links=()):
+        return Page(n, str(n), page, 0, (Line(box, text, 0),), links)
+
+    return RawDocument(
+        "Demo",
+        "Author",
+        (single(1, "See chapter", (Link(box, "#p2"),)), single(2, "Two"), single(3, "Three")),
+        ((1, 1, "Start"),),
+    )
+
+
+class ExternalTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.source = Path(tmp.name) / "demo.pdf"
+        self.source.write_bytes(b"fixture")
+        self.output = self.source.with_suffix(".epub")
+        self.root = self.source.parent / ".pdf2epub"
+        self.raw = fixture()
+        self.scan = self.enterContext(
+            patch("pdf2epub.pdf.scan_graphics", side_effect=lambda raw, *a: raw)
+        )
+        self.enterContext(
+            patch("pdf2epub.pipeline.renderer", return_value=lambda *a, **k: b"replacement")
+        )
+        self.plugin = load(EXAMPLES / "text_fix.py", generic)
+
+    def run_book(self, plugin=None, **kw):
+        def check(context, compiler, report, folder):
+            self.book = context.compilation
+            passes.run(context, compiler, report, folder, 0, ())
+
+        pipeline.run(
+            self.source,
+            self.output,
+            plugin or self.plugin,
+            generic=generic,
+            checks=check,
+            extract=lambda *a: self.raw,
+            **kw,
+        )
+
+    def state(self):
+        return json.loads((self.root / "metadata.json").read_text())
+
+    def test_text(self):
+        self.run_book()
+        docs, _, _ = verify(self.output)
+        a = docs["p1.xhtml"].find(".//{*}a")
+        self.assertEqual((a.text, a.get("href")), ("See appendix", "p2.xhtml#p2"))
+        self.assertFalse(hasattr(self.book, "publish"))
+        self.assertIsNone(self.book.find(text="missing"))
+        self.assertTrue(self.book.diagnostics)
+
+    def test_image(self):
+        from pdf2epub.api import Resource
+
+        original = generic.compile
+
+        def shared(ctx):
+            b = original(ctx)
+            uri = b.add_resource(Resource("i1", b"original"))
+            for part in b.documents[:2]:
+                node = part.root.ownerDocument.createElementNS(part.root.namespaceURI, "img")
+                node.setAttribute("src", uri)
+                part.root.getElementsByTagName("body")[0].appendChild(node)
+            return b
+
+        with patch.object(generic, "compile", shared):
+            self.run_book(load(EXAMPLES / "image_fix.py", generic))
+        docs, _, _ = verify(self.output)
+        with ZipFile(self.output) as z:
+            for name, expected in [("p1.xhtml", b"replacement"), ("p2.xhtml", b"original")]:
+                self.assertEqual(z.read(docs[name].find(".//{*}img").get("src")), expected)
+
+    def test_links(self):
+        self.run_book(load(EXAMPLES / "link_fix.py", generic))
+        result = link(self.book, ConversionReport(), filenames={"p3": "new"})
+        self.assertIn(b'href="new.xhtml#p3"', result["p1.xhtml"])
+        self.assertIn(b'href="p3.xhtml#p3"', ZipFile(self.output).read("p1.xhtml"))
+        for n in [3, 2]:
+            self.book.register_symbol(Symbol(f"s{n}", f"p{n}", f"p{n}", ("same",)))
+        node = self.book.find(text="See chapter").parentNode
+        for ref, expected in [
+            (Reference(alias="same"), b"p2.xhtml#p2"),
+            (Reference(alias="same", pdf="p3"), b"p3.xhtml#p3"),
+        ]:
+            self.book.add_reference(node, ref)
+            self.assertIn(expected, link(self.book, ConversionReport())["p1.xhtml"])
+        self.book.add_reference(node, Reference(alias="unknown"))
+        self.assertIn(b"<p>See chapter</p>", link(self.book, ConversionReport())["p1.xhtml"])
+        self.book.add_reference(node, Reference(target="missing", required=True))
+        with self.assertRaises(ValueError):
+            link(self.book, ConversionReport())
+
+    def test_independent(self):
+        with patch.object(generic, "compile", side_effect=AssertionError):
+            self.run_book(load(EXAMPLES / "independent.py", generic))
+        self.assertFalse(self.scan.called)
+        split = link(self.book, ConversionReport(), split_before={"end": {"p3"}})
+        self.assertIn(b"end_2.xhtml#p3", split["intro.xhtml"])
+        self.assertIn(b'id="p3"', split["end_2.xhtml"])
+        self.assertNotIn(b'id="p3"', split["end.xhtml"])
+        docs, spine, _ = verify(self.output)
+        self.assertEqual(spine, ["intro.xhtml", "end.xhtml"])
+        self.assertEqual(docs[spine[0]].find(".//{*}a").get("href"), "end.xhtml#p3")
+
+    def test_binding_and_failure(self):
+        self.run_book(prepare_only=True)
+        self.assertNotIn("plugin", self.state())
+        self.run_book()
+        settings = self.root / "configs/text_fix.toml"
+        settings.write_bytes(b"# personal\n" + settings.read_bytes())
+        before = settings.read_bytes()
+        other = load(EXAMPLES / "link_fix.py", generic)
+        self.run_book(other, overwrite=True)
+        self.assertEqual(self.state()["plugin"], "text_fix")
+        saved = self.state(), self.output.read_bytes()
+        with patch.object(other, "compile", side_effect=NameError("bug")):
+            with self.assertRaises(NameError):
+                self.run_book(other, bind=True, overwrite=True)
+        self.assertEqual(saved, (self.state(), self.output.read_bytes()))
+        with patch.object(other, "compile", side_effect=UnsupportedLayout()):
+            self.run_book(other, bind=True, overwrite=True)
+        self.assertEqual(self.state()["plugin"], "text_fix")
+        self.run_book(other, bind=True, overwrite=True)
+        self.assertEqual(self.state()["plugin"], "link_fix")
+        self.assertEqual(settings.read_bytes(), before)
+        self.run_book(generic, overwrite=True)
+        self.assertEqual(self.state()["plugin"], "link_fix")
+        clean_book(self.source)
+        self.assertFalse(self.root.exists())
+        self.assertTrue(self.output.exists())
+
+    def test_legacy(self):
+        self.run_book()
+        p = self.root / "configs/text_fix.toml"
+        old = self.root / "book.toml"
+        p.rename(old)
+        old.write_bytes(b"# prior\n" + old.read_bytes())
+        state = self.state()
+        state.pop("configs")
+        state["api"] = 1
+        (self.root / "metadata.json").write_text(json.dumps(state))
+        self.run_book(overwrite=True)
+        self.assertEqual(old.read_bytes(), p.read_bytes())
+
+    def test_preflight(self):
+        self.run_book()
+        self.scan.reset_mock()
+        with self.assertRaisesRegex(ValueError, "OUTPUT_EXISTS"):
+            self.run_book()
+        self.scan.assert_not_called()
+
+        def approve(p):
+            p.write_bytes(b"new content")
+            return True
+
+        with self.assertRaisesRegex(ValueError, "Output changed"):
+            self.run_book(ask=approve)
+        self.assertEqual(self.output.read_bytes(), b"new content")
+
+    def test_broken_and_unselected(self):
+        p = self.source.parent / "bad.py"
+        p.write_text("raise RuntimeError('never execute')")
+        self.assertIs(load(None, generic), generic)
+        self.run_book(generic)
+        p.write_text("id='old'\napi_version=1")
+        with self.assertRaisesRegex(ValueError, "api_version=2"):
+            load(p, generic)
+
+    def test_plugin_imports(self):
+        for p in EXAMPLES.glob("*.py"):
+            for n in ast.walk(ast.parse(p.read_text())):
+                if isinstance(n, ast.ImportFrom) and (n.module or "").startswith("pdf2epub"):
+                    self.assertEqual(n.module, "pdf2epub.api")
+                if isinstance(n, ast.Import):
+                    self.assertFalse(
+                        any(
+                            a.name.startswith("pdf2epub") and a.name != "pdf2epub.api"
+                            for a in n.names
+                        )
+                    )
+
+    def test_invalid_rectangle(self):
+        for left in [float("nan"), float("inf"), 2]:
+            with self.assertRaises(ValueError):
+                Rect(left, 0, 1, 2)
