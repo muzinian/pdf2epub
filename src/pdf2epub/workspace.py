@@ -55,6 +55,7 @@ def locked(source, clean=False, local_plugin=None):
             "configs",
             "analysis.json",
             "report.json",
+            "published.json",
         ):
             if (root / name).is_symlink():
                 raise ValueError(f"Unexpected workspace symlink: {name}")
@@ -77,6 +78,31 @@ def locked(source, clean=False, local_plugin=None):
         os.close(fd)
 
 
+def published_report(root):
+    path = root / "published.json"
+    if not path.exists():
+        path = root / "report.json"  # Previous workspace format.
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    if isinstance(data, dict) and data.get("status") == "published":
+        return data
+    return {}
+
+
+def preserve_publication(root, state):
+    if (root / "published.json").exists():
+        return
+    previous = published_report(root)
+    if (
+        previous.get("output_sha256")
+        and previous["output_sha256"] == state.get("output_sha256")
+        and previous.get("source_sha256") == state["sha256"]
+    ):
+        save_json(root / "published.json", previous)
+
+
 def clean_book(source):
     with locked(source, clean=True) as (root, state):
         if state.get("source") != source.name:
@@ -86,6 +112,7 @@ def clean_book(source):
             "book.toml",
             "analysis.json",
             "report.json",
+            "published.json",
             "plugin",
             "cache",
             "configs",

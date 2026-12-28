@@ -128,7 +128,7 @@ class Compilation:
                     hits.append(el)
         if len(hits) != 1:
             self.diagnostics.append(
-                dict(page=page, reason="Expected one correction target", matches=len(hits))
+                dict(page=page, reason="Expected one correction target", matches=len(hits), degraded=True)
             )
             return None
         return hits[0]

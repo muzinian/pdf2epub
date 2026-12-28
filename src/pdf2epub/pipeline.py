@@ -20,7 +20,9 @@ from .domain import ConversionReport
 from .epub.writer import check_payload, link, write
 from .processing import analyze
 from .verify import compare, verify
-from .workspace import build_folder, check_target, digest, draft_for, locked, save_json
+from .workspace import (
+    build_folder, check_target, digest, draft_for, locked, preserve_publication, save_json,
+)
 
 
 def inputs(plugin):
@@ -95,6 +97,21 @@ def renderer(source, raw, folder):
     return render
 
 
+def outcome(info, report, status):
+    if status == "failed":
+        quality = "failed"
+    elif info.get("reason") == "unsupported_layout":
+        quality = "generic_fallback"
+    elif any(item.get("degraded") for item in report.findings):
+        quality = "partial_fallback"
+    else:
+        quality = "warning" if report.findings else "ok"
+    return dict(
+        status=status, quality=quality, **info, **asdict(report),
+        degraded=quality in ("partial_fallback", "generic_fallback"),
+    )
+
+
 def run(
     source,
     output,
@@ -126,8 +143,14 @@ def run(
             raise ValueError("Use a separate dedicated --work directory")
         if not (root / "metadata.json").exists():
             save_json(root / "metadata.json", state)
+        preserve_publication(root, state)
         report = ConversionReport()
-        info = dict(requested_plugin=plugin.id, source_sha256=state["sha256"], degraded=False)
+        info = dict(requested_plugin=plugin.id, source_sha256=state["sha256"])
+        bound = state.get("plugin")
+        if plugin is generic and bound and bound != generic.id:
+            message = f"当前 PDF 已绑定插件 {bound}，本次使用 generic，未应用该插件的修正。"
+            report.warn(None, message, bound_plugin=bound)
+            print("WARNING:", message)
         stage = "configuration"
         # Migrate the legacy owner before another plugin can replace its binding.
         legacy = root / "book.toml"
@@ -165,7 +188,7 @@ def run(
                 config = settings(plugin, scanned or raw, analysis)
                 if prepare_only:
                     save_json(
-                        root / "report.json", dict(status="prepared", **info, **asdict(report))
+                        root / "report.json", outcome(info, report, "prepared")
                     )
                     return
                 stage = "compile"
@@ -209,7 +232,7 @@ def run(
                         )
                     except UnsupportedLayout as exc:
                         report.warn(None, str(exc), action="generic")
-                        info.update(degraded=True, reason="unsupported_layout")
+                        info.update(reason="unsupported_layout")
                         effective = generic
                         book = base()
                         config = configs[generic.id][1]
@@ -217,11 +240,7 @@ def run(
                     raise ValueError("Compiler must return Compilation")
                 report.records.extend(book.records)
                 report.findings.extend(book.diagnostics)
-                info.update(
-                    effective_plugin=effective.id,
-                    degraded=info["degraded"]
-                    or bool(book.diagnostics or any("action" in w for w in report.findings)),
-                )
+                info.update(effective_plugin=effective.id)
                 stage = "link"
                 files = link(book, report)
                 with draft_for(
@@ -276,26 +295,21 @@ def run(
             try:
                 save_json(
                     root / "report.json",
-                    dict(status="failed", stage=stage, error=str(exc), **info, **asdict(report)),
+                    dict(outcome(info, report, "failed"), stage=stage, error=str(exc)),
                 )
             except OSError as diagnostic:
                 exc.add_note(f"Cannot save diagnostic: {diagnostic}")
             raise
         try:
-            save_json(
-                root / "report.json",
-                dict(
-                    status="published",
-                    output=str(output),
-                    output_sha256=state["output_sha256"],
-                    **info,
-                    **asdict(report),
-                ),
-            )
+            published = outcome(info, report, "published")
+            published.update(output=str(output), output_sha256=state["output_sha256"])
+            save_json(root / "published.json", published)
+            save_json(root / "report.json", published)
         except OSError as exc:
             raise RuntimeError(
                 f"EPUB already published at {output}; failed to save report"
             ) from exc
         if report.findings:
-            print("WARNING:", report.findings[0]["reason"])
+            if "bound_plugin" not in report.findings[0]:
+                print("WARNING:", report.findings[0]["reason"])
             print(f"{len(report.findings)} warnings; see {root / 'report.json'}")

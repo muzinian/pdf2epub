@@ -73,7 +73,7 @@ def resolve(ref, targets, aliases, symbols, report):
             ref.source_page,
             "Invalid manual link",
             target=ref.manual,
-            action="try original destination",
+            degraded=True, action="try original destination",
         )
     if ref.pdf:
         if ref.pdf in targets:
@@ -90,7 +90,7 @@ def resolve(ref, targets, aliases, symbols, report):
             ref.source_page,
             "Invalid PDF destination",
             target=ref.pdf,
-            action="try inferred destination",
+            degraded=True, action="try inferred destination",
         )
     if ref.target in targets:
         return targets[ref.target]
@@ -112,7 +112,10 @@ def resolve(ref, targets, aliases, symbols, report):
         raise ValueError(f"Missing required target: {ref}")
     target = ref.alias or ref.target or ref.pdf or ref.manual
     report.records.append(dict(kind="unresolved", page=ref.source_page, target=target))
-    report.warn(ref.source_page, "Unresolved optional reference", target=target, action="keep text")
+    report.warn(
+        ref.source_page, "Unresolved optional reference", target=target,
+        action="keep text", degraded=True,
+    )
     return None
 
 

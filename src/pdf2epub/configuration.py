@@ -43,16 +43,18 @@ def config_warnings(plugin, path, report):
     return warn
 
 
-def setting_warning(warn, field, value, reason, action):
+def setting_warning(warn, field, value, reason, action, *, degraded=True):
     """Keep arbitrary TOML values, including dates and NaN, out of JSON numbers."""
     if type(value) not in (str, int, bool):
         value = repr(value)
     if isinstance(value, str):
         value = value[:160]
-    warn(None, reason, field=field, value=value, action=action)
+    warn(None, reason, field=field, value=value, action=action, degraded=degraded)
 
 
 def ignore_unknown(table, allowed, prefix, warn):
     for name in table:
         if name not in allowed:
-            setting_warning(warn, prefix + name, table[name], "Unknown field", "ignore field")
+            setting_warning(
+                warn, prefix + name, table[name], "Unknown field", "ignore field", degraded=False
+            )

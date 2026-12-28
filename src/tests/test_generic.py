@@ -120,6 +120,14 @@ class ConversionTests(unittest.TestCase):
                     self.assertIn(b"<figure>", z.read(f"p{page}.xhtml"))
                 self.assertIn(b"Example Book", z.read("nav.xhtml"))
             original = src.read_bytes(), out.read_bytes()
+            published = json.loads((root / "published.json").read_text())
+            self.assertEqual(published["quality"], "partial_fallback")
+            subprocess.run([*cmd, "--prepare-only"], check=True, cwd=ROOT)
+            audit = subprocess.run(
+                [*cmd, "--verify", out, "-C0", "--pass", "crop"],
+                cwd=ROOT, capture_output=True, text=True, check=True,
+            )
+            self.assertIn("crop PASS", audit.stdout)
             conflict = subprocess.run(cmd, cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True)
             self.assertEqual(conflict.returncode, 3)
             self.assertIn(b"OUTPUT_EXISTS", conflict.stderr)

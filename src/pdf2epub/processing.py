@@ -85,7 +85,7 @@ def layout(page, report):
         if any(rect.overlaps(b.source.box) for rect in page.graphics for b in blocks):
             reason = "Ambiguous code or math bounds"
     if reason:
-        report.warn(page.number, reason, action="page_image")
+        report.warn(page.number, reason, action="page_image", degraded=True)
         blocks = [Block("image", Source(page.number, page.bounds, tuple(range(len(ordered)))))]
     else:
         for block in blocks:
@@ -130,7 +130,7 @@ def attach_links(page, blocks, report):
                     link.target,
                 )
             )
-            report.warn(page.number, "Link rendered separately", target=link.target)
+            report.warn(page.number, "Link rendered separately", target=link.target, degraded=True)
     return blocks
 
 

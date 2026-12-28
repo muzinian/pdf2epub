@@ -1,10 +1,12 @@
 """CLI assembly. External code runs only via a trusted explicit path."""
 
 import argparse
-import json
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+if sys.version_info < (3, 11):
+    sys.exit("pdf2epub requires Python 3.11 or newer")
 
 from . import passes, pdf, pipeline
 from .api import CheckContext
@@ -13,7 +15,7 @@ from .loader import load
 from .plugins import generic
 from .processing import analyze
 from .verify import compare, verify
-from .workspace import OutputExists, clean_book, digest
+from .workspace import OutputExists, clean_book, digest, published_report
 
 
 def confirm(path):
@@ -31,18 +33,10 @@ def verify_existing(args, plugin, source, checks):
     path = args.verify.resolve(strict=True)
     report = ConversionReport()
     root = (source or path).parent / ".pdf2epub"
-    history = {}
     original_digest = digest(path)
-    try:
-        data = json.loads((root / "report.json").read_text())
-        if (
-            isinstance(data, dict)
-            and data.get("status") == "published"
-            and data.get("output_sha256") == original_digest
-        ):
-            history = data
-    except (OSError, ValueError):
-        pass
+    history = published_report(root)
+    if history.get("output_sha256") != original_digest:
+        history = {}
     with TemporaryDirectory() as tmp:
         folder = Path(tmp)
         inspection = verify(path)

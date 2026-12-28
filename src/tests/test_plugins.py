@@ -170,6 +170,53 @@ class ExternalTests(unittest.TestCase):
         self.assertFalse(self.root.exists())
         self.assertTrue(self.output.exists())
 
+    def test_publication_survives_prepare_failure_and_old_report_upgrade(self):
+        from pdf2epub.workspace import published_report
+
+        self.run_book()
+        success = self.root / "published.json"
+        last = self.root / "report.json"
+        previous = json.loads(success.read_text())
+        self.assertEqual(previous["quality"], "ok")
+        self.assertEqual(previous, json.loads(last.read_text()))
+        success.unlink()  # Simulate an older workspace with only report.json.
+        self.run_book(prepare_only=True)
+        self.assertEqual(json.loads(last.read_text())["status"], "prepared")
+        self.assertEqual(published_report(self.root), previous)
+        with patch.object(self.plugin, "compile", side_effect=ValueError("broken")):
+            with self.assertRaisesRegex(ValueError, "broken"):
+                self.run_book(overwrite=True)
+        self.assertEqual(json.loads(last.read_text())["quality"], "failed")
+        self.assertEqual(published_report(self.root), previous)
+
+    def test_binding_reminder_is_not_a_fallback(self):
+        self.run_book()
+        with patch("builtins.print") as output:
+            self.run_book(generic, overwrite=True)
+        self.assertIn("text_fix", str(output.call_args_list))
+        published = json.loads((self.root / "published.json").read_text())
+        self.assertEqual(published["quality"], "warning")
+        self.assertFalse(published["degraded"])
+        self.assertEqual(published["effective_plugin"], "generic")
+        self.assertEqual(self.state()["plugin"], "text_fix")
+
+    def test_link_and_whole_book_fallback(self):
+        original = self.plugin.compile
+
+        def unresolved(context):
+            book = original(context)
+            anchor = book.find(text="See appendix").parentNode
+            book.add_reference(anchor, Reference(alias="unknown", source_page=1))
+            return book
+
+        success = self.root / "published.json"
+        with patch.object(self.plugin, "compile", unresolved):
+            self.run_book()
+        self.assertEqual(json.loads(success.read_text())["quality"], "partial_fallback")
+        with patch.object(self.plugin, "compile", side_effect=UnsupportedLayout("unsupported")):
+            self.run_book(overwrite=True)
+        self.assertEqual(json.loads(success.read_text())["quality"], "generic_fallback")
+
     def test_legacy(self):
         self.run_book()
         p = self.root / "configs/text_fix.toml"
