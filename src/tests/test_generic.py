@@ -119,9 +119,25 @@ class ConversionTests(unittest.TestCase):
                 for page in (3, 4):
                     self.assertIn(b"<figure>", z.read(f"p{page}.xhtml"))
                 self.assertIn(b"Example Book", z.read("nav.xhtml"))
+            original = src.read_bytes(), out.read_bytes()
+            conflict = subprocess.run(cmd, cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True)
+            self.assertEqual(conflict.returncode, 3)
+            self.assertIn(b"OUTPUT_EXISTS", conflict.stderr)
             subprocess.run([*cmd, "--clean"], check=True, cwd=ROOT)
-            self.assertTrue(src.exists() and out.exists())
             self.assertFalse(root.exists())
+            verified = subprocess.run(
+                [*cmd[:-1], "--verify", out, "-C0", "--pass", "source"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("source SKIP", verified.stdout)
+            self.assertFalse(root.exists())
+            rebuilt = src.with_name("rebuilt.epub")
+            subprocess.run([*cmd, "-o", rebuilt, "--reference", out], check=True, cwd=ROOT)
+            self.assertTrue(rebuilt.is_file())
+            self.assertEqual((src.read_bytes(), out.read_bytes()), original)
 
 
 class RuleTests(unittest.TestCase):
