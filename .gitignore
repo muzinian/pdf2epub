@@ -1,0 +1,44 @@
+# 原书、转换成品及本地书籍资源
+/books/
+*.[pP][dD][fF]
+*.[eE][pP][uU][bB]
+
+# 审计产物及本地输出
+audit/
+/epub-*audit.html
+/epub-code-index.html
+
+# 转换工作区、页面缓存和本地打包文件
+.pdf2epub/
+/pdf2epub-src*.zip
+
+# Python 环境、测试及构建产物
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+*.egg-info/
+build/
+dist/
+*.o
+*.dSYM/
+/src/native/region
+
+# 本地配置、日志和编辑器文件
+.env
+.env.*
+!.env.example
+*.log
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# 最外层本地工作约定，拆分仓库时保留在本机
+/AGENTS.md

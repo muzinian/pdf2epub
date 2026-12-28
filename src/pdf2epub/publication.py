@@ -1,0 +1,153 @@
+"""Logical XML documents. File allocation and reference resolution happen later."""
+
+import re
+from dataclasses import dataclass, field
+from html import escape
+from xml.dom import Node, minidom
+
+XHTML = "http://www.w3.org/1999/xhtml"
+EPUB = "http://www.idpf.org/2007/ops"
+
+
+@dataclass(frozen=True)
+class Symbol:
+    name: str
+    document: str
+    anchor: str
+    aliases: tuple[str, ...] = ()
+    # Physical page, x, y in visible PDF points.
+    location: tuple | None = None
+
+
+@dataclass(frozen=True)
+class Reference:
+    target: str = ""
+    alias: str = ""
+    pdf: str = ""
+    manual: str = ""
+    fallback: str = ""
+    required: bool = False
+    position: tuple | None = None
+
+
+@dataclass(frozen=True)
+class Resource:
+    id: str
+    data: bytes
+    mime: str = "image/png"
+
+
+def identifier(key):
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", key):
+        raise ValueError(f"Invalid logical ID: {key}")
+    return key
+
+
+@dataclass
+class LogicalDocument:
+    id: str
+    root: minidom.Element
+
+    @classmethod
+    def parse(cls, key, markup):
+        if re.search(r"<!ENTITY|<!DOCTYPE(?! html>)", markup, re.I):
+            raise ValueError("Unsupported XML declarations")
+        return cls(identifier(key), minidom.parseString(markup).documentElement)
+
+    @classmethod
+    def from_body(cls, key, body, title="", language="und"):
+        lang = escape(language)
+        return cls.parse(
+            key,
+            f'<html xmlns="{XHTML}" xmlns:epub="{EPUB}" lang="{lang}" xml:lang="{lang}">'
+            f'<head><title>{escape(title)}</title><link rel="stylesheet" type="text/css" '
+            f'href="sheet:main"/></head><body>{body}</body></html>',
+        )
+
+
+@dataclass
+class Compilation:
+    title: str
+    uid: str
+    language: str = "und"
+    authors: tuple = ()
+    publisher: str = ""
+    documents: list = field(default_factory=list)
+    navigation: list = field(default_factory=list)
+    resources: dict = field(default_factory=dict)
+    symbols: dict = field(default_factory=dict)
+    references: dict = field(default_factory=dict)
+    style: bytes = b""
+    cover: str = ""
+    records: list = field(default_factory=list)
+    diagnostics: list = field(default_factory=list)
+
+    def add_document(self, document):
+        if any(d.id == document.id for d in self.documents):
+            raise ValueError("Duplicate document: " + document.id)
+        self.documents.append(document)
+        return document
+
+    def register_symbol(self, symbol):
+        if symbol.name in self.symbols:
+            raise ValueError("Duplicate symbol: " + symbol.name)
+        self.symbols[symbol.name] = symbol
+
+    def add_resource(self, resource):
+        key = identifier(resource.id)
+        if key in self.resources and self.resources[key] != resource:
+            raise ValueError("Conflicting resource: " + key)
+        self.resources[key] = resource
+        return "resource:" + key
+
+    def add_reference(self, node, ref):
+        self.references[node] = ref
+        node.setAttribute("href", "ref:")
+
+    def find(self, *, page=None, text=None, anchor=None, image=None):
+        """Return exactly one match. Never use reading-order guessing for edits."""
+        hits = []
+        current = None
+        for doc in self.documents:
+            for el in doc.root.getElementsByTagName("body")[0].getElementsByTagName("*"):
+                key = el.getAttribute("id")
+                if re.fullmatch(r"p[0-9]+", key):
+                    current = int(key[1:])
+                if page is not None and current != page:
+                    continue
+                if anchor is not None and key != anchor:
+                    continue
+                if image is not None and el.getAttribute("src") != "resource:" + image:
+                    continue
+                if text is not None:
+                    hits.extend(
+                        c for c in el.childNodes if c.nodeType == Node.TEXT_NODE and c.data == text
+                    )
+                else:
+                    hits.append(el)
+        if len(hits) != 1:
+            self.diagnostics.append(
+                dict(page=page, reason="Expected one correction target", matches=len(hits))
+            )
+            return None
+        return hits[0]
+
+    def replace(self, node, value):
+        if node is None:
+            return
+        if node.nodeType == Node.TEXT_NODE:
+            if not isinstance(value, str) or not value:
+                raise ValueError("Expected replacement text")
+            node.data = value
+        elif node.localName == "img" and isinstance(value, Resource):
+            node.setAttribute("src", self.add_resource(value))
+        else:
+            if node.hasAttribute("id") and node.getAttribute("id") != value.getAttribute("id"):
+                raise ValueError("Preserve or explicitly remap the target ID")
+            node.parentNode.replaceChild(value, node)
+
+    def insert(self, before, node):
+        before.parentNode.insertBefore(node, before)
+
+    def remove(self, node):
+        node.parentNode.removeChild(node)
