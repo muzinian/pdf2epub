@@ -21,6 +21,8 @@ python3 -B -m unittest discover -s tests
 - 临时渲染目录默认随任务结束清理。--work 选择独立空目录以便复用，同一目录只用于同一 PDF，使用后自行清理。
 - 确认不再修订时可执行 `python3 -B -m pdf2epub ~/books/example/book.pdf --clean`。这会删除该书已识别的 .pdf2epub，包括人工配置和其中的本地插件。外部插件、外部工作目录、原 PDF 和 EPUB 保留。
 
+配置不是合法的 UTF-8 TOML 或插件不支持其 schema 时停止转换。按提示修复后重跑。单项错误仅影响相应设置，未知字段被忽略并告警，详情见 report.json。普通正文引用无法解析时保留文字并告警，必需人工目标失效时停止发布。
+
 ## 校验
 
 结构检查始终运行。-C0 只保留基础和插件必需项，默认 -C1 增加正文与图像解码，-C2 再加原文和版面检查，-C3 增加裁剪与 Calibre。可重复传入 --pass，例如 --pass source --pass crop。独立 --verify 也可同时提供原 PDF 和插件，缺少必要证据的检查标记 SKIP。启发式警告供人工复核。
@@ -28,6 +30,16 @@ python3 -B -m unittest discover -s tests
 ## 插件开发
 
 外部插件从 pdf2epub.api 导入类型，声明 api_version = 2、id、generate_config 和 compile。配置由插件解释。可调用 context.compile_generic() 局部修订，或返回自建 Compilation。引擎统一解析引用、打包、校验与发布。编译上下文另提供 source、scratch、jobs 和 prepare_region_tool 供批量图像处理使用。参见[可运行样例](src/tests/plugins/)、[架构设计](src/ARCHITECTURE.md)和[术语表](GLOSSARY.md)。
+
+### 配置与诊断接口
+
+采用整数版本号的插件声明 `config_schema = 1`。引擎在读取 TOML 时校验该版本，已有配置在分析 PDF 前预检。未声明版本的插件仍可自定义结构，兼容原有无 schema 的配置。插件通过 `read_config(context.config, config_schema)` 获取数据，使用 `setting_warning(context.warn, field, value, reason, action)` 报告可隔离的字段错误。插件负责决定保留哪些规则和使用哪些默认值。
+
+### 新插件的坐标和引用约定
+
+- 使用可见页面左上角为原点的 PDF 点坐标。根据原始区域宽度设置阅读器中的显示比例。通过 `context.render(page, box, dpi)` 从 PDF 渲染，传入从 1 开始的物理页和 Rect。仅在栅格处理边界调用 `box.pixels(dpi)`。
+- 优先通过节点查找和替换修订内容。为跨文档目的地注册唯一的 Symbol，通过 `book.add_reference` 将 Reference 绑定到链接节点。正文、目录和回链共享同一逻辑目标，不硬编码生成的文件名。
+- 用[独立编译样例](src/tests/plugins/independent.py)和[重新切分测试](src/tests/test_plugins.py)检查修改后的目标、导航和回链。调整 DPI 时分别验证裁剪范围、像素尺寸和显示宽度。
 
 ## 本机依赖
 
