@@ -114,8 +114,13 @@ class ExternalTests(unittest.TestCase):
         ]:
             self.book.add_reference(node, ref)
             self.assertIn(expected, link(self.book, ConversionReport())["p1.xhtml"])
-        self.book.add_reference(node, Reference(alias="unknown"))
-        self.assertIn(b"<p>See chapter</p>", link(self.book, ConversionReport())["p1.xhtml"])
+        self.book.add_reference(node, Reference(alias="unknown", source_page=1))
+        report = ConversionReport()
+        self.assertIn(b"<p>See chapter</p>", link(self.book, report)["p1.xhtml"])
+        self.assertIn(dict(kind="unresolved", page=1, target="unknown"), report.records)
+        self.assertEqual(report.findings[0]["page"], 1)
+        self.book.add_reference(node, Reference(manual="missing", pdf="p2", alias="same"))
+        self.assertIn(b"p2.xhtml#p2", link(self.book, ConversionReport())["p1.xhtml"])
         self.book.add_reference(node, Reference(target="missing", required=True))
         with self.assertRaises(ValueError):
             link(self.book, ConversionReport())
@@ -128,6 +133,12 @@ class ExternalTests(unittest.TestCase):
         self.assertIn(b"end_2.xhtml#p3", split["intro.xhtml"])
         self.assertIn(b'id="p3"', split["end_2.xhtml"])
         self.assertNotIn(b'id="p3"', split["end.xhtml"])
+        self.assertIn(b"intro.xhtml#p1", split["end_2.xhtml"])
+        self.assertIn(b"end_2.xhtml#p3", split["nav.xhtml"])
+        renamed = link(self.book, ConversionReport(), filenames={"intro": "first", "end": "last"})
+        self.assertIn(b"last.xhtml#p3", renamed["first.xhtml"])
+        self.assertIn(b"first.xhtml#p1", renamed["last.xhtml"])
+        self.assertIn(b"last.xhtml#p3", renamed["nav.xhtml"])
         docs, spine, _ = verify(self.output)
         self.assertEqual(spine, ["intro.xhtml", "end.xhtml"])
         self.assertEqual(docs[spine[0]].find(".//{*}a").get("href"), "end.xhtml#p3")
@@ -289,6 +300,15 @@ extra=1
                 "render.overrides[2].extra",
             },
         )
+
+    def test_required_manual_cannot_redirect(self):
+        self.run_book(load(EXAMPLES / "link_fix.py", generic))
+        node = self.book.find(text="See chapter").parentNode
+        self.book.add_reference(
+            node, Reference(manual="missing", pdf="p2", fallback="p3", required=True)
+        )
+        with self.assertRaisesRegex(ValueError, "required manual"):
+            link(self.book, ConversionReport())
 
     def test_invalid_rectangle(self):
         for left in [float("nan"), float("inf"), 2]:
