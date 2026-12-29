@@ -34,3 +34,15 @@ class VisualTests(unittest.TestCase):
                          graphics=(Rect(5, 30, 135, 54), Rect(110, 35, 169, 68)))
         self.assertEqual([b.source.lines for b in blocks], [(0,), (1,), (2,)])
         self.assertEqual(blocks[1].source.box, Rect(5, 30, 169, 68))
+
+    def test_linked_index_columns_keep_their_own_order(self):
+        from pdf2epub.domain import Link
+        lines = tuple(row(y, f"item, {y}", x, width=80) for y in (50,62,74,86) for x in (10,170))
+        links = tuple(Link(l.box, "#p2") for l in lines)
+        page = Page(1, "i", Rect(0, 0, 300, 400), 0, lines, links)
+        blocks = regions(page, (), ())
+        self.assertEqual([b.source.lines[0] for b in blocks], [0,2,4,6,1,3,5,7])
+
+    def test_line_box_leading_does_not_pull_an_entire_column_into_a_crop(self):
+        blocks = arrange(row(20, "First"), row(29.7, "∑"), row(39.4, "Last"))
+        self.assertEqual([b.kind for b in blocks], ["line", "image", "line"])

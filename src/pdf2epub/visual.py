@@ -68,7 +68,8 @@ def contents_rows(page, rows, titles):
     if len(supported) < 2:
         return set()
     edge = median(supported)
-    aligned = {ids for ids, (x, _) in candidates.items() if abs(x - edge) <= 3}
+    aligned = {ids for ids, (x, _) in candidates.items() if abs(x - edge) <= 3
+               and not (len(ids) >= 2 and all(linked_number(page, i) for i in ids[:2]))}
     return aligned if sum(candidates[i][1] for i in aligned) >= 2 else set()
 
 
@@ -80,7 +81,45 @@ def column_pair(page, ids):
             and a.group != b.group and len(a.text.split()) >= 3 and len(b.text.split()) >= 3)
 
 
+def index_columns(page, rows):
+    """Separate a linked index only when both sides have independent references."""
+    if len(page.links) < 6:
+        return
+    mid = page.bounds.right / 2
+    left, right, count = [], [], 0
+    for ids in rows:
+        a = tuple(i for i in ids if page.lines[i].box.right <= mid)
+        b = tuple(i for i in ids if page.lines[i].box.left >= mid)
+        if len(a) + len(b) != len(ids):
+            return
+        if a:
+            left.append(a)
+        if b:
+            right.append(b)
+        if a and b and all(linked_number(page, part[-1]) for part in (a, b)):
+            count += 1
+    if count >= 3:
+        yield from left
+        yield from right
+
+
+def linked_number(page, index):
+    line = page.lines[index]
+    return re.search(r"\d+$", line.text) and any(
+        a.target.startswith("#p") and line.box.overlaps(a.box) for a in page.links
+    )
+
+
 def reading_order(page, rows, contents):
+    if not contents:
+        central = [ids for ids in rows if 0.1 < page.lines[ids[0]].box.top / page.bounds.bottom < 0.95]
+        columns = list(index_columns(page, central))
+        if columns:
+            start = rows.index(central[0])
+            yield from rows[:start]
+            yield from columns
+            yield from rows[start + len(central):]
+            return
     for paired, group in groupby(rows, lambda ids: ids not in contents and column_pair(page, ids)):
         run = list(group)
         if paired and len(run) >= 3:
@@ -132,18 +171,26 @@ def joined(a, b):
     return Block("image", Source(a.source.page, bounds, ids), role=a.role or b.role)
 
 
-def add_image(blocks, image):
+def intersects(image, block):
+    a, b = image.source.box, block.source.box
+    if not a.overlaps(b):
+        return False
+    # Adjacent extracted line boxes can share a thin band of leading.
+    overlap = min(a.bottom, b.bottom) - max(a.top, b.top)
+    return block.kind == "image" or overlap > 0.1 * min(height(a), height(b))
+
+
+def add_image(blocks, image, index=None):
     """Grow a rectangle to a fixed point before claiming any neighbouring text."""
-    index = len(blocks)
     while True:
         for i, block in enumerate(blocks):
-            if image.source.box.overlaps(block.source.box):
-                index = min(i, index)
+            if intersects(image, block):
+                index = min(i, index) if index is not None else i
                 image = joined(image, blocks.pop(i))
                 break
         else:
             break
-    if index == len(blocks):
+    if index is None:
         index = next((i for i, b in enumerate(blocks)
                       if b.source.box.top > image.source.box.top), index)
     blocks.insert(index, image)
@@ -153,19 +200,19 @@ def regions(page, titles, outline):
     rows = visual_rows(page.lines)
     contents = contents_rows(page, rows, outline)
     blocks = []
-    images = []
     previous = None
     for ids in reading_order(page, rows, contents):
         block = row_block(page, ids, ids in contents, titles)
         if block.kind == "image":
             gap = block.source.box.top - previous.source.box.bottom if previous else None
             if previous and previous.kind == "image" and 0 <= gap < 12:
-                block = joined(images.pop(), block)
-            images.append(block)
-        else:
-            blocks.append(block)
+                block = joined(blocks.pop(), block)
+        blocks.append(block)
         previous = block
-    images.extend(Block("image", Source(page.number, rect), role="graphic") for rect in page.graphics)
-    for image in images:
-        add_image(blocks, image)
+    for image in tuple(blocks):
+        if image.kind == "image" and image in blocks:
+            index = blocks.index(image)
+            add_image(blocks, blocks.pop(index), index)
+    for rect in page.graphics:
+        add_image(blocks, Block("image", Source(page.number, rect), role="graphic"))
     return blocks
