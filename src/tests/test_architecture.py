@@ -33,6 +33,8 @@ class ArchitectureTests(unittest.TestCase):
                     and other != "pdf2epub.plugins.api"
                 ):
                     self.assertTrue(name.startswith(".".join(other.split(".")[:3])), (name, other))
-                if name in ("pdf2epub.domain", "pdf2epub.processing"):
+                if name == "pdf2epub.processing":
+                    self.assertIn(other, {"pdf2epub.domain", "pdf2epub.visual"})
+                if name in ("pdf2epub.domain", "pdf2epub.visual"):
                     self.assertIn(other, {"pdf2epub", "pdf2epub.domain"})
         tuple(TopologicalSorter(graph).static_order())

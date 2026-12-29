@@ -1,0 +1,36 @@
+import unittest
+
+from pdf2epub.domain import Line, Page, Rect
+from pdf2epub.visual import regions
+
+
+def row(y, text, x=10, width=100, height=10, group=1):
+    return Line(Rect(x, y, x + width, y + height), text, group)
+
+
+def arrange(*lines, graphics=()):
+    page = Page(1, "i", Rect(0, 0, 300, 400), 0, lines, (), graphics)
+    return regions(page, (), ())
+
+
+class VisualTests(unittest.TestCase):
+    def test_read_down_confirmed_columns_around_spanning_title(self):
+        lines = [row(10, "Full title", width=270)]
+        for i in range(3):
+            lines.extend([row(40 + i*12, f"left text {i}"), row(40 + i*12, f"right text {i}", 165, group=2)])
+        self.assertEqual([b.source.lines[0] for b in arrange(*lines)], [0, 1, 3, 5, 2, 4, 6])
+
+    def test_table_and_overprint_stay_local(self):
+        blocks = arrange(row(5, "Above"), row(30, "row", width=40), row(30, "42", 185),
+                         row(42, "row", width=40), row(42, "21", 185),
+                         row(90, "Below"))
+        self.assertEqual([b.kind for b in blocks], ["line", "image", "line"])
+        self.assertEqual(blocks[1].source.lines, (1, 2, 3, 4))
+        blocks = arrange(row(5, "Before"), row(30, "arrow"), row(31, "accent", 90), row(55, "After"))
+        self.assertEqual(blocks[1].source.lines, (1, 2))
+
+    def test_graphic_claims_intersecting_text_only_once(self):
+        blocks = arrange(row(10, "Before"), row(36, "Label"), row(75, "After"),
+                         graphics=(Rect(5, 30, 135, 54), Rect(110, 35, 169, 68)))
+        self.assertEqual([b.source.lines for b in blocks], [(0,), (1,), (2,)])
+        self.assertEqual(blocks[1].source.box, Rect(5, 30, 169, 68))
