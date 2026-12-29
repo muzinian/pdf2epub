@@ -79,12 +79,15 @@ def resolve(ref, targets, aliases, symbols, report):
         if ref.pdf in targets:
             if ref.position:
                 page, x, y = ref.position
-                points = [s for s in symbols.values() if s.location and s.location[0] == page]
-                if points:
-                    closest = min(
-                        points, key=lambda s: (x - s.location[1]) ** 2 + (y - s.location[2]) ** 2
-                    )
-                    return targets[closest.name]
+                matches = {
+                    targets[s.name] for s in symbols.values()
+                    if s.location == (page, x, y) and s.name in targets
+                }
+                if len(matches) == 1:
+                    return matches.pop()
+                report.warn(ref.source_page, "No unique content anchor at PDF position",
+                            code="link.page_only", action="use PDF page",
+                            target=ref.pdf, position=ref.position, degraded=True)
             return targets[ref.pdf]
         report.warn(
             ref.source_page,
@@ -187,6 +190,11 @@ def link(book, report, *, filenames=None, split_before=None):
                 targets[qualified] = name + "#" + anchor
     if not book.documents or names.get("nav") != "nav.xhtml":
         raise ValueError("Missing content or navigation")
+    # Old fragments are aliases for the final addresses, including across splits.
+    for old, new in reversed(book.redirects.items()):
+        if old in targets or new not in targets:
+            raise ValueError(f"Invalid anchor redirection {old} -> {new}")
+        targets[old] = targets[new]
     for key, sym in book.symbols.items():
         dest = sym.document + "#" + sym.anchor
         if key != sym.name or not key or key in targets or dest not in rank:
@@ -286,8 +294,9 @@ def link(book, report, *, filenames=None, split_before=None):
                     )
                 elif value.startswith("#") and logical.id + value in targets:
                     resolved = targets[logical.id + value]
-                    if not resolved.startswith(name + "#"):
-                        value = resolved
+                    value = resolved[len(name):] if resolved.startswith(name + "#") else resolved
+                elif "#" in value and value in targets:
+                    value = targets[value]
                 elif not (short == "href" and tag == "a" and safe_url(value)):
                     raise ValueError(f"{name}: forbidden or unresolved URI {value}")
                 node.setAttribute(attr, value)

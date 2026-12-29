@@ -1,7 +1,7 @@
 """Logical XML documents. File allocation and reference resolution happen later."""
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from html import escape
 from xml.dom import Node, minidom
 
@@ -84,6 +84,7 @@ class Compilation:
     cover: str = ""
     records: list = field(default_factory=list)
     diagnostics: list = field(default_factory=list)
+    redirects: dict[str, str] = field(default_factory=dict)
 
     def add_document(self, document):
         if any(d.id == document.id for d in self.documents):
@@ -95,6 +96,20 @@ class Compilation:
         if symbol.name in self.symbols:
             raise ValueError("Duplicate symbol: " + symbol.name)
         self.symbols[symbol.name] = symbol
+
+    def rebind(self, name: str, document: str, anchor: str):
+        """Move a logical destination. Retain its old local fragment until linking."""
+        symbol = self.symbols[name]
+        old = f"{symbol.document}#{symbol.anchor}"
+        new = f"{document}#{anchor}"
+        if old == new:
+            return
+        if new in self.redirects or old in self.redirects:
+            raise ValueError(f"Conflicting anchor redirection {old} -> {new}")
+        self.redirects[old] = new
+        for key, current in self.symbols.items():
+            if (current.document, current.anchor) == (symbol.document, symbol.anchor):
+                self.symbols[key] = replace(current, document=document, anchor=anchor)
 
     def add_resource(self, resource):
         key = identifier(resource.id)
@@ -147,12 +162,26 @@ class Compilation:
         elif node.localName == "img" and isinstance(value, Resource):
             node.setAttribute("src", self.add_resource(value))
         else:
+            if node is value:
+                return
             if node.hasAttribute("id") and node.getAttribute("id") != value.getAttribute("id"):
-                raise ValueError("Preserve or explicitly remap the target ID")
+                document = next(doc for doc in self.documents + self.navigation
+                                if doc.root.ownerDocument is node.ownerDocument)
+                old = document.id + "#" + node.getAttribute("id")
+                if old not in self.redirects:
+                    raise ValueError("Preserve or explicitly remap the target ID")
             node.parentNode.replaceChild(value, node)
+            self._forget_outgoing(node)
 
     def insert(self, before, node):
         before.parentNode.insertBefore(node, before)
 
     def remove(self, node):
         node.parentNode.removeChild(node)
+        self._forget_outgoing(node)
+
+    def _forget_outgoing(self, node):
+        self.references.pop(node, None)
+        if node.nodeType == Node.ELEMENT_NODE:
+            for child in node.getElementsByTagName("*"):
+                self.references.pop(child, None)
