@@ -178,7 +178,7 @@ page=1
 dpi=288
 [[render.overrides]]
 page=1
-region=1
+bounds=[5.1,7.2,15.6,17.9]
 dpi=360
 """
         report = ConversionReport()
@@ -187,10 +187,9 @@ dpi=360
         self.assertEqual([b.kind for b in doc.pages[1]], ["image", "paragraph", "image"])
         self.assertEqual(doc.pages[1][-1].source.lines, (1, 2))
         self.assertEqual(rules.output_dpi(Source(1, bounds)), 288)
-        rules.validation(doc, None, None)
-        self.assertEqual(report.findings[0]["field"], "render.overrides[2]")
+        rules.match_crops(doc)
         self.assertEqual(rules.output_dpi(Source(1, image)), 360)
-        rules.validation(doc, None, None)
+        self.assertFalse(report.findings)
 
     def test_workspace_conflicts(self):
         with TemporaryDirectory() as d:

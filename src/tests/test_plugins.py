@@ -365,6 +365,9 @@ dpi=-1
 page=2
 dpi=180
 extra=1
+[[render.overrides]]
+page=2
+dpi=180
 """
         report = ConversionReport()
         stats = analyze(self.raw)

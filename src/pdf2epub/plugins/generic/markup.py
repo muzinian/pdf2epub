@@ -50,11 +50,11 @@ def compile_document(doc, raw, render, dpi, report):
             source = b.source
             if b.kind == "image":
                 if source not in images:
-                    resolution = dpi(source)
+                    resolution, rule = dpi(source)
                     data = render(n, source.box, resolution)
                     images[source] = result.add_resource(Resource(f"i{len(images) + 1}", data))
                     report.records.append(
-                        dict(page=n, kind="image", dpi=resolution, bounds=vars(source.box))
+                        dict(page=n, kind="image", dpi=resolution, rule=rule, bounds=vars(source.box))
                     )
                 width = 100 * (source.box.right - source.box.left) / page.bounds.right
                 body.append(

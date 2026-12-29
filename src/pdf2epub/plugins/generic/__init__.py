@@ -4,14 +4,10 @@ import re
 
 from ...configuration import ignore_unknown, read_config, setting_warning
 
-from .rules import Settings
+from .rules import Settings, valid_dpi
 
 
 config_schema = 1
-
-
-def valid_dpi(value):
-    return type(value) is int and 36 <= value <= 1200
 
 
 def generate_config(context):
@@ -47,46 +43,10 @@ def prepare(raw, analysis, config, warn=None):
     if not isinstance(rows, list):
         setting_warning(warn, "render.overrides", rows, "Expected array", "ignore overrides")
         rows = []
-    overrides = {}
-    for i, entry in enumerate(rows, 1):
-        path = f"render.overrides[{i}]"
-        if not isinstance(entry, dict):
-            setting_warning(warn, path, entry, "Expected table", "skip override")
-            continue
-        ignore_unknown(entry, {"page", "region", "dpi"}, path + ".", warn)
-        n, region, dpi = entry.get("page"), entry.get("region"), entry.get("dpi")
-        if type(n) is not int or not 1 <= n <= len(raw.pages):
-            setting_warning(warn, path + ".page", n, "Invalid physical page", "skip override")
-        elif region is not None and (
-            type(region) is not int or not 1 <= region <= len(raw.pages[n - 1].graphics)
-        ):
-            setting_warning(warn, path + ".region", region, "Unknown region", "skip override")
-        elif not valid_dpi(dpi):
-            setting_warning(warn, path + ".dpi", dpi, "Expected integer 36..1200", "skip override")
-        elif (n, region) in overrides:
-            setting_warning(warn, path, entry, "Duplicate override", "keep first valid rule")
-        else:
-            overrides[n, region] = dpi, path
-
-    used = set()
-
-    def validate_overrides(document, inspection, report):
-        for key, (dpi, path) in overrides.items():
-            if key not in used:
-                setting_warning(
-                    warn, path, dpi, "No matching crop or superseded by region", "skip override"
-                )
-
-    def resolution(source):
-        page = raw.pages[source.page - 1]
-        region = next((i for i, box in enumerate(page.graphics, 1) if source.box == box), None)
-        for key in ((page.number, region), (page.number, None)):
-            if key in overrides:
-                used.add(key)
-                return overrides[key][0]
-        return default
-
-    return Settings(analysis["body_height_pt"], language, resolution, validate_overrides)
+    settings = Settings(analysis["body_height_pt"], language, default, warn)
+    for index, entry in enumerate(rows, 1):
+        settings.add(entry, f"render.overrides[{index}]", raw.pages)
+    return settings
 
 
 id = "generic"
@@ -102,8 +62,9 @@ def compile(context):
     raw = context.raw_document
     rules = prepare(raw, context.analysis, context.config, context.warn)
     doc = compose(raw, rules, report)
-    result = compile_document(doc, raw, context.render, rules.output_dpi, report)
-    rules.validation(doc, None, report)
+    rules.match_crops(doc)
+    result = compile_document(doc, raw, context.render, rules.resolution, report)
+    rules.report_unused()
     result.records.extend(report.records)
     result.diagnostics.extend(report.findings)
     return result
