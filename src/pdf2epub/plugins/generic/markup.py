@@ -3,6 +3,7 @@
 from html import escape
 
 from .binding import bind
+from .continuations import connect
 from .destinations import Destinations
 from ...api import Compilation, LogicalDocument, Reference, Resource, Symbol
 
@@ -117,4 +118,5 @@ def compile_document(doc, raw, render, dpi, report):
             kind="layout", page=n, source_lines=len(page.lines), blocks=len(blocks),
             coverage=[dict(kind=b.kind, lines=b.source.lines, reason=b.role) for b in blocks],
         ))
+    connect(result, raw, doc, report)
     return result
