@@ -26,6 +26,22 @@ def images(ctx, folder, full):
     return CheckResult()
 
 
+def confirmed_blank(body, records):
+    if len(body) != 1:
+        return False
+    marker = body[0]
+    label = marker.get("title")
+    if (len(marker) or marker.tag.split("}")[-1] != "span"
+            or marker.get("{http://www.idpf.org/2007/ops}type") != "pagebreak"
+            or marker.get("role") != "doc-pagebreak" or marker.get("aria-label") != label):
+        return False
+    return any(
+        row.get("kind") == "blank_page" and row.get("proof") == "white"
+        and marker.get("id") == f"p{row['page']}" and label == row["label"]
+        for row in records
+    )
+
+
 def text(ctx):
     docs, spine, _ = ctx.inspection
     for name in spine:
@@ -33,7 +49,8 @@ def text(ctx):
         if body is None:
             raise ValueError(f"Missing body in {name}")
         if not "".join(body.itertext()).strip() and not body.findall(".//{*}img"):
-            yield Diagnostic("text.empty", "Review blank content in " + name)
+            if not confirmed_blank(body, ctx.records):
+                yield Diagnostic("text.empty", "Review blank content in " + name)
         if re.search("[\ue000-\uf8ff]", "".join(body.itertext())):
             yield Diagnostic("text.glyph", "Review private glyphs in " + name)
 

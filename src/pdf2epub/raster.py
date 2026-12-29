@@ -7,12 +7,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
 
-from .imaging import compile_helper, graphics
+from .imaging import WHITE_CHECK_DPI, compile_helper, graphics
 from .publication import Resource
 from .raster_types import Raster, ScanRows
 
 SCAN_BATCH = 80
-WHITE_CHECK_DPI = 288
 
 
 def read_raster(root, request, row, size):

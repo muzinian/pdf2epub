@@ -122,3 +122,17 @@ def renderer(source, raw, folder):
             return output.read_bytes()
 
     return region
+
+
+WHITE_CHECK_DPI = 288
+
+
+def pure_white(work, source, page):
+    """Inspect the entire visible raster without applying an ink threshold."""
+    raster = work / "pages" / f"p-{page:04}.png"
+    render(source, page, WHITE_CHECK_DPI, raster, work)
+    try:
+        reply = subprocess.check_output([work / "region", "--white", str(page)], cwd=work)
+        return reply.strip() == b"white"
+    finally:
+        raster.unlink(missing_ok=True)

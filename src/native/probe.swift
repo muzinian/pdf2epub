@@ -57,6 +57,7 @@ for i in 0..<pdf.pageCount {
     }
     let box = rectangle(page.bounds(for: .cropBox), page)
     pages.append(["width":box[2], "height":box[3], "rotation":page.rotation,
+                  "interactive":!page.annotations.isEmpty,
                   "label":page.label ?? String(i+1), "links":links, "fixed":fixed])
 }
 let attributes = pdf.documentAttributes

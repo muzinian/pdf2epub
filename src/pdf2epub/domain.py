@@ -76,6 +76,8 @@ class Page:
     lines: tuple[Line, ...]
     links: tuple[Link, ...]
     graphics: tuple[Rect, ...] = ()
+    interactive: bool = False
+    white: bool | None = None
 
 
 @dataclass(frozen=True)

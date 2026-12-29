@@ -9,7 +9,7 @@ from dataclasses import replace
 from urllib.parse import urlsplit
 
 from .domain import Line, Link, Page, RawDocument, Rect
-from .imaging import compile_helper, font_environment, graphics
+from .imaging import compile_helper, font_environment, graphics, pure_white
 from .tools import ROOT, TOOLS
 
 
@@ -71,6 +71,7 @@ def extract(source, work, jobs, report):
                 data["rotation"],
                 tuple(lines(node, [Rect(*r) for r in data["fixed"]])),
                 tuple(links),
+                interactive=data["interactive"],
             )
         )
     outline = tuple(
@@ -86,6 +87,8 @@ def scan_graphics(raw, source, work, jobs):
     (work / "pages").mkdir(exist_ok=True)
 
     def scan(page):
+        if not page.lines and not page.interactive and not page.links:
+            return replace(page, white=pure_white(work, source, page.number))
         if not page.lines or page.rotation:
             return page
         return replace(page, graphics=tuple(graphics(work, source, page)))

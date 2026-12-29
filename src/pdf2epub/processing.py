@@ -65,6 +65,9 @@ def analyze(raw):
 
 def layout(page, report):
     """Use the original page whenever text ordering or graphic boundaries are ambiguous."""
+    if page.white and not (page.lines or page.interactive or page.links or page.graphics):
+        report.records.append(dict(kind="blank_page", page=page.number, label=page.label, proof="white"))
+        return []
     ordered = sorted(enumerate(page.lines), key=lambda item: (item[1].box.top, item[1].box.left))
     reason = None
     if page.rotation:
