@@ -2,6 +2,7 @@
 
 from html import escape
 
+from .binding import bind
 from ...api import Compilation, LogicalDocument, Reference, Resource, Symbol
 
 
@@ -25,6 +26,33 @@ def toc(outline):
     return '<nav epub:type="toc">' + branch(root) + "</nav>"
 
 
+def inline(run, links, page):
+    text = escape(run.text)
+    link = run.link
+    if link and link.target.startswith("#p"):
+        dest = link.target[1:]
+        position = (int(dest[1:]), *link.position) if link.position else None
+        links.append(Reference(pdf=dest, source_page=page, position=position))
+        text = f'<a href="ref:">{text}</a>'
+    elif link:
+        text = f'<a href="{escape(link.target)}">{text}</a>'
+    if run.label:
+        text = f'<span class="printed-page">{text}</span>'
+    return run.prefix + text
+
+
+def check_coverage(page, blocks):
+    claimed = sorted(i for b in blocks for i in b.source.lines)
+    if claimed != list(range(len(page.lines))):
+        raise ValueError(f"Page {page.number}: inconsistent line coverage")
+    for b in blocks:
+        if b.kind in ("image", "code"):
+            continue
+        expected = "".join(page.lines[i].text for i in b.source.lines)
+        if "".join(expected.split()) != "".join(b.text.split()):
+            raise ValueError(f"Page {page.number}: inconsistent fragment coverage")
+
+
 def compile_document(doc, raw, render, dpi, report):
     result = Compilation(
         doc.title, "urn:sha256:" + raw.digest, doc.language, (doc.author,) if doc.author else ()
@@ -43,9 +71,8 @@ def compile_document(doc, raw, render, dpi, report):
         ]
         links = []
         blocks = [b for parent in doc.pages[n] for b in parent.leaves()]
-        claimed = sorted(i for b in blocks for i in b.source.lines)
-        if claimed != list(range(len(page.lines))):
-            raise ValueError(f"Page {n}: inconsistent line coverage")
+        check_coverage(page, blocks)
+        runs = bind(page, blocks, report)
         for i, b in enumerate(blocks):
             source = b.source
             if b.kind == "image":
@@ -54,7 +81,7 @@ def compile_document(doc, raw, render, dpi, report):
                     data = render(n, source.box, resolution)
                     images[source] = result.add_resource(Resource(f"i{len(images) + 1}", data))
                     report.records.append(
-                        dict(page=n, kind="image", dpi=resolution, rule=rule, bounds=vars(source.box))
+                        dict(page=n, kind="image", dpi=resolution, rule=rule, rotation=page.rotation, bounds=vars(source.box))
                     )
                 width = 100 * (source.box.right - source.box.left) / page.bounds.right
                 body.append(
@@ -66,30 +93,10 @@ def compile_document(doc, raw, render, dpi, report):
                     "<pre><code>" + "\n".join(escape(f.text) for f in b.fragments) + "</code></pre>"
                 )
                 continue
-            text = escape(b.text)
-            if b.target:
-                if b.target.startswith("#p"):
-                    dest = b.target[1:]
-                    point = next(
-                        (
-                            annotation.position
-                            for annotation in page.links
-                            if annotation.target == b.target and annotation.box.overlaps(source.box)
-                        ),
-                        None,
-                    )
-                    links.append(
-                        Reference(
-                            pdf=dest,
-                            source_page=n,
-                            position=(int(dest[1:]), *point) if point else None,
-                        )
-                    )
-                    text = f'<a href="ref:">{text}</a>'
-                else:
-                    text = f'<a href="{escape(b.target)}">{text}</a>'
+            text = "".join(inline(r, links, n) for r in runs[i])
             tag = "h2" if b.kind == "heading" else "p"
-            body.append(f"<{tag}>{text}</{tag}>")
+            attrs = ' class="contents"' if b.kind == "contents" else ""
+            body.append(f"<{tag}{attrs}>{text}</{tag}>")
         document = result.add_document(
             LogicalDocument.from_body(key, "".join(body), doc.title, doc.language)
         )
@@ -99,5 +106,8 @@ def compile_document(doc, raw, render, dpi, report):
         )
         for node, ref in zip(refs, links, strict=True):
             result.add_reference(node, ref)
-        report.records.append(dict(page=n, source_lines=len(page.lines), blocks=len(blocks)))
+        report.records.append(dict(
+            kind="layout", page=n, source_lines=len(page.lines), blocks=len(blocks),
+            coverage=[dict(kind=b.kind, lines=b.source.lines, reason=b.role) for b in blocks],
+        ))
     return result

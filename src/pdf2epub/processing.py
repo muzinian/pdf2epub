@@ -1,10 +1,11 @@
-"""Book-independent analysis and conservative single-column recovery."""
+"""Book-independent analysis and reading order recovery."""
 
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import asdict
 
-from .domain import Block, Document, Rect, Source
+from .domain import Block, Document, Source
+from .visual import envelope, height, regions, spaces, title_key
 
 
 def analyze(raw):
@@ -63,112 +64,48 @@ def analyze(raw):
     )
 
 
-def layout(page, report):
-    """Use the original page whenever text ordering or graphic boundaries are ambiguous."""
+def layout(page, report, titles=(), outline=()):
     if page.white and not (page.lines or page.interactive or page.links or page.graphics):
         report.records.append(dict(kind="blank_page", page=page.number, label=page.label, proof="white"))
         return []
-    ordered = sorted(enumerate(page.lines), key=lambda item: (item[1].box.top, item[1].box.left))
-    reason = None
-    if page.rotation:
-        reason = "Rotated page"
-    elif not ordered:
-        reason = "No extractable text"
-    elif any(re.search("[\\ufffd\\ue000-\\uf8ff]", line.text) for _, line in ordered):
-        reason = "Unknown glyphs"
-    elif any(
-        b.box.top < a.box.bottom - 0.35 * (a.box.bottom - a.box.top)
-        for (_, a), (_, b) in zip(ordered, ordered[1:])
-    ):
-        reason = "Overlapping lines or multiple columns"
-    elif any(g.overlaps(line.box) for g in page.graphics for _, line in ordered):
-        reason = "Text inside graphic"
-    if not reason:
-        blocks = text_regions(page, ordered)
-        if any(rect.overlaps(b.source.box) for rect in page.graphics for b in blocks):
-            reason = "Ambiguous code or math bounds"
-    if reason:
+    if page.rotation or not page.lines:
+        reason = "Rotated page" if page.rotation else "No extractable text"
         report.warn(page.number, reason, code="layout.page_image", action="page_image", degraded=True)
-        blocks = [Block("image", Source(page.number, page.bounds, tuple(range(len(ordered)))))]
-    else:
-        for block in blocks:
-            if block.kind == "image":
-                report.warn(page.number, "Preserved code or math", code="layout.formula", bounds=asdict(block.source.box))
-        for rect in page.graphics:
-            report.warn(page.number, "Preserved non-text region", code="layout.graphic", bounds=asdict(rect))
-            blocks.append(Block("image", Source(page.number, rect)))
-        blocks.sort(key=lambda b: b.source.box.top)
-    return attach_links(page, blocks, report)
-
-
-def text_regions(page, ordered):
-    """Keep original whitespace and symbols when word extraction is lossy."""
-    blocks = []
-    for i, line in ordered:
-        box = line.box
-        if not (line.mono or re.search("[∑∫√∏∂∇∮]", line.text)):
-            blocks.append(Block("line", Source(page.number, box, (i,)), line.text))
-            continue
-        ids = (i,)
-        if blocks and blocks[-1].kind == "image" and box.top - blocks[-1].source.box.bottom < 12:
-            previous = blocks.pop().source
-            old = previous.box
-            box = Rect(min(old.left, box.left), old.top, max(old.right, box.right), box.bottom)
-            ids = previous.lines + ids
-        blocks.append(Block("image", Source(page.number, box, ids)))
+        return [Block("image", Source(page.number, page.bounds, tuple(range(len(page.lines)))))]
+    blocks = regions(page, titles, outline)
+    for block in blocks:
+        if block.kind == "image":
+            report.warn(page.number, "Preserved region", code="layout." + block.role,
+                        bounds=asdict(block.source.box), action="crop", degraded=block.role != "graphic")
     return blocks
 
 
-def attach_links(page, blocks, report):
-    for link in page.links:
-        matches = [b for b in blocks if link.box.overlaps(b.source.box)]
-        if len(matches) == 1 and not matches[0].target and matches[0].kind == "line":
-            matches[0].target = link.target
-        else:
-            blocks.append(
-                Block(
-                    "link",
-                    Source(page.number, link.box),
-                    link.target.removeprefix("#p") if link.target.startswith("#") else link.target,
-                    link.target,
-                )
-            )
-            report.warn(page.number, "Link rendered separately", code="link.unbound", target=link.target, degraded=True)
-    return blocks
+def continuous(page, previous, block):
+    if previous.kind != "paragraph" or block.kind != "paragraph":
+        return False
+    first = page.lines[block.source.lines[0]]
+    last = page.lines[previous.source.lines[-1]]
+    step = height(first.box)
+    return (first.group == last.group and -0.4 * step < first.box.top - last.box.bottom < 0.9 * step
+            and abs(first.box.left - last.box.left) < step * 2
+            and not re.match(r"^(?:[•◦]|\d+[.)]\s|\([a-z]\)\s)", first.text)
+            and not any(link.box.overlaps(b.source.box)
+                        for b in (previous, block) for link in page.links))
 
 
 def recover(page, blocks, report, *, body_height):
     result = []
-    for b in blocks:
-        if b.kind != "line":
-            result.append(b)
-            continue
-        i = b.source.lines[0]
-        line = page.lines[i]
-        box = line.box
-        height = box.bottom - box.top
-        if body_height and height > 1.25 * body_height:
-            b.kind = "heading"
-        else:
-            b.kind = "paragraph"
-        if result and b.kind == "paragraph" and not b.target:
+    for block in blocks:
+        if block.kind == "line":
+            large = body_height and height(block.source.box) > 1.25 * body_height
+            block.kind = "heading" if large else "paragraph"
+        if result and continuous(page, result[-1], block):
             prev = result[-1]
-            if prev.kind == "paragraph" and not prev.target and prev.source.lines:
-                last = page.lines[prev.source.lines[-1]]
-                if (
-                    line.group == last.group
-                    and box.top - last.box.bottom < height * 0.9
-                    and abs(box.left - last.box.left) < height * 2
-                ):
-                    p = prev.source.box
-                    prev.text += ("" if prev.text.endswith("-") else " ") + b.text
-                    prev.source = Source(
-                        page.number,
-                        Rect(min(p.left, box.left), p.top, max(p.right, box.right), box.bottom),
-                        prev.source.lines + (i,),
-                    )
-                    continue
-        result.append(b)
+            prev.text += spaces(prev.text, block.text) + block.text
+            prev.source = Source(page.number, envelope((prev.source.box, block.source.box)),
+                                 prev.source.lines + block.source.lines)
+        else:
+            result.append(block)
     return result
 
 
@@ -184,8 +121,12 @@ def navigation(raw, pages):
 def compose(raw, rules, report):
     pages = {}
 
+    titles = defaultdict(set)
+    for _, number, title in raw.outline:
+        titles[number].add(title_key(title))
+    outline = set().union(*titles.values())
     for page in raw.pages:
-        blocks = layout(page, report)
+        blocks = layout(page, report, titles[page.number], outline)
         pages[page.number] = recover(page, blocks, report, body_height=rules.body_height)
     doc = Document(
         raw.title,
