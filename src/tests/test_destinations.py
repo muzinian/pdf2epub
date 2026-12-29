@@ -44,3 +44,20 @@ class DestinationTests(unittest.TestCase):
         self.doc.pages[1][0].text = "Missing source text"
         with self.assertRaisesRegex(ValueError, "fragment coverage"):
             self.render()
+
+    def test_missing_bookmark_needs_matching_link_and_heading(self):
+        from dataclasses import replace
+        from pdf2epub.processing import navigation
+        raw = replace(self.raw, outline=self.raw.outline[:1])
+        self.assertEqual(navigation(raw, self.doc.pages), list(self.raw.outline[:1])+[(1,2,"Unit 90")])
+        self.assertEqual(navigation(self.raw, self.doc.pages), list(self.raw.outline))
+
+    def test_wrapped_contents_entry_needs_independent_outline_evidence(self):
+        from dataclasses import replace
+        head = Line(Rect(10, 36, 95, 46), "Extended", 0)
+        page = replace(self.raw.pages[0], lines=(head,)+self.raw.pages[0].lines)
+        raw = replace(self.raw, pages=(page,self.raw.pages[1]),
+                      outline=((1,2,"Extended Unit 50"),self.raw.outline[1]))
+        doc = compose(raw, prepare(raw, analyze(raw), b"schema=1"), self.report)
+        self.assertEqual(doc.pages[1][0].text, "Extended Unit 50 ii")
+        self.assertEqual(doc.pages[1][0].source.lines,(0,1,2))

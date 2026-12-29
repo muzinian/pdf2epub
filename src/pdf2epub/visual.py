@@ -196,6 +196,15 @@ def add_image(blocks, image, index=None):
     blocks.insert(index, image)
 
 
+def wrapped_entry(previous, block, outline):
+    if previous.kind != "line" or block.kind != "contents":
+        return False
+    a, b = previous.source.box, block.source.box
+    title = previous.text + block.text.rsplit(maxsplit=1)[0]
+    return (title_key(title) in outline and abs(a.left-b.left) <= 2 * height(a)
+            and -0.2 * height(a) <= b.top - a.bottom <= height(a))
+
+
 def regions(page, titles, outline):
     rows = visual_rows(page.lines)
     contents = contents_rows(page, rows, outline)
@@ -203,6 +212,11 @@ def regions(page, titles, outline):
     previous = None
     for ids in reading_order(page, rows, contents):
         block = row_block(page, ids, ids in contents, titles)
+        if previous and wrapped_entry(previous, block, outline):
+            start = blocks.pop()
+            block.text = start.text + spaces(start.text, block.text) + block.text
+            block.source = Source(page.number, envelope((start.source.box, block.source.box)),
+                                  start.source.lines + ids)
         if block.kind == "image":
             gap = block.source.box.top - previous.source.box.bottom if previous else None
             if previous and previous.kind == "image" and 0 <= gap < 12:

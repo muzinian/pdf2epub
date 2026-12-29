@@ -116,9 +116,39 @@ def recover(page, blocks, report, *, body_height):
     return result
 
 
+def contents_headings(raw, pages):
+    """Only a matching visible heading and a unique destination can fill a gap."""
+    for page in raw.pages:
+        for entry in pages[page.number]:
+            if entry.kind != "contents":
+                continue
+            title = entry.text.rsplit(maxsplit=1)[0]
+            targets = {int(a.target[2:]) for a in page.links if a.target.startswith("#p")
+                       and entry.source.box.top <= (a.box.top+a.box.bottom)/2 <= entry.source.box.bottom
+                       and entry.source.box.overlaps(a.box)}
+            if len(targets) != 1:
+                continue
+            n = targets.pop()
+            matching = [b for b in pages.get(n, ()) if b.kind == "heading"
+                        and title_key(b.text) == title_key(title)]
+            if len(matching) == 1:
+                yield n, matching[0].text
+
+
 def navigation(raw, pages):
     if raw.outline:
-        return list(raw.outline)
+        result = list(raw.outline)
+        if any(a[1] > b[1] for a, b in zip(result, result[1:])):
+            return result
+        existing = {(n, title_key(t)) for _, n, t in raw.outline}
+        for n, title in contents_headings(raw, pages):
+            key = n, title_key(title)
+            if key in existing:
+                continue
+            index = next((i for i, (_, p, _) in enumerate(result) if p > n), len(result))
+            result.insert(index, (1, n, title))
+            existing.add(key)
+        return result
     headings = [
         (1, n, b.text) for n, blocks in pages.items() for b in blocks if b.kind == "heading"
     ]
