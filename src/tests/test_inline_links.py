@@ -36,3 +36,12 @@ class BindingTests(unittest.TestCase):
         block = Block("paragraph",Source(1,line.box,(0,)),line.text)
         runs, = bind(page,[block],ConversionReport())
         self.assertEqual([(r.text, r.script) for r in runs],[("base",""),("2","sup")])
+
+    def test_two_distinct_destinations_inside_one_word_cannot_claim_its_center(self):
+        line = Line(Rect(0,10,40,20),"one–two",0)
+        links = (Link(Rect(0,10,14,20),"#p1"),Link(Rect(14,10,40,20),"#p2"))
+        page = Page(1,"i",Rect(0,0,80,90),0,(line,),links)
+        report = ConversionReport()
+        runs, = bind(page,[Block("line",Source(1,line.box,(0,)),line.text)],report)
+        self.assertIsNone(runs[0].link)
+        self.assertEqual([r["status"] for r in report.records],["unrecovered"]*2)

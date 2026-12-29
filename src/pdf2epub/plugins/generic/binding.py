@@ -42,7 +42,11 @@ def words(page, block):
 
 def carrier(links, box):
     candidates = [i for i, a in enumerate(links) if contains_center(a.box, box)]
-    targets = {(links[i].target, links[i].position) for i in candidates}
+    if not candidates:
+        return []
+    # A second, shorter annotation can lie entirely inside the same word.
+    targets = {(a.target, a.position) for i, a in enumerate(links)
+               if i in candidates or contains_center(box, a.box)}
     return candidates if len(targets) == 1 else []
 
 
@@ -83,7 +87,9 @@ def bind(page, blocks, report):
         reason = ""
         if not carriers:
             status = "unrecovered"
-            reason = "No unambiguous text fragment at annotation"
+            image = any(b.kind == "image" and contains_center(b.source.box, link.box) for b in blocks)
+            reason = ("Annotation inside retained image" if image
+                      else "No unambiguous text fragment at annotation")
             report.warn(page.number, reason, code="link.unbound", ordinal=ordinal,
                         bounds=vars(link.box), target=link.target, degraded=True, action="keep content")
         seen.update(carriers)
