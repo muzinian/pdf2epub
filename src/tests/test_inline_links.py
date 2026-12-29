@@ -1,0 +1,30 @@
+import unittest
+
+from pdf2epub.domain import Block, ConversionReport, Line, Link, Page, Rect, Source, TextFragment
+from pdf2epub.plugins.generic.binding import bind
+
+
+class BindingTests(unittest.TestCase):
+    def arrange(self, targets, kind="paragraph"):
+        boxes = [Rect(i*20, 10, i*20+18, 20) for i in range(3)]
+        pieces = tuple(TextFragment(word, box, i) for i, (word, box) in enumerate(zip("ABC", boxes)))
+        line = Line(Rect(0, 10, 58, 20), "A B C", 1, fragments=pieces)
+        links = tuple(Link(boxes[i], target) for i, target in targets)
+        page = Page(1, "i", Rect(0, 0, 80, 90), 0, (line,), links)
+        report = ConversionReport()
+        block = Block(kind, Source(1, line.box, (0,)), line.text)
+        runs, = bind(page, [block], report)
+        return runs, [r["status"] for r in report.records if r.get("kind") == "annotation"]
+
+    def test_adjacent_links_and_duplicate_sources(self):
+        runs, states = self.arrange([(0, "#p2"), (1, "#p2"), (2, "#p3")])
+        self.assertEqual([(r.text, r.link.target) for r in runs], [("A B", "#p2"), ("C", "#p3")])
+        self.assertEqual(states, ["bound", "merged", "bound"])
+
+    def test_conflicting_or_missing_carrier_preserves_visible_source(self):
+        runs, states = self.arrange([(0, "#p1"), (0, "#p2")])
+        self.assertTrue(all(not r.link for r in runs))
+        self.assertEqual(states, ["unrecovered"]*2)
+        runs, states = self.arrange([(1, "#p2")], "image")
+        self.assertFalse(runs)
+        self.assertEqual(states, ["unrecovered"])
