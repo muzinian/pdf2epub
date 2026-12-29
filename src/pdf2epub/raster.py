@@ -34,6 +34,7 @@ class ImageProcessor:
         self.lock = Lock()
         self.batch = None
         self.dpi = None
+        self.scanned = set()
 
     @cached_property
     def executable(self):
@@ -70,6 +71,7 @@ class ImageProcessor:
         self.batch.mkdir(exist_ok=True)
         (self.batch / "pages").mkdir(exist_ok=True)
         (self.batch / "rows").mkdir(exist_ok=True)
+        self.scanned.clear()
         numbers = sorted(pages)
         for start in range(0, len(numbers), SCAN_BATCH):
             batch = numbers[start:start + SCAN_BATCH]
@@ -78,11 +80,17 @@ class ImageProcessor:
                 dest.unlink(missing_ok=True)
                 os.link(pages[n], dest)
             self.invoke(self.batch, *map(str, batch))
+            self.scanned.update(batch)
             for n in batch:
-                path = self.batch / "rows" / f"{n:04}.txt"
-                with path.open() as stream:
-                    rows = tuple(tuple(map(int, line.split())) for line in stream)
-                yield ScanRows(n, dpi, rows)
+                yield self.read_scan(n)
+
+    def read_scan(self, page):
+        if page not in self.scanned:
+            raise ValueError(f"Page {page} has not been scanned")
+        path = self.batch / "rows" / f"{page:04}.txt"
+        with path.open() as stream:
+            rows = tuple(tuple(map(int, line.split())) for line in stream)
+        return ScanRows(page, self.dpi, rows)
 
     def crop_many(self, requests):
         if self.batch is None:

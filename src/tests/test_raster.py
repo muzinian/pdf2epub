@@ -30,3 +30,16 @@ class NativeTests(unittest.TestCase):
         self.assertEqual((image.width, image.height, image.resource.mime), (1, 2, "image/png"))
         jpeg = images.crop(Crop(250, "test", request.box, False, "jpeg"), 72)
         self.assertEqual(jpeg.resource.mime, "image/jpeg")
+
+    def test_reuse_scan_without_access_to_temporary_files(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        images = ImageProcessor(root, None)
+        page = root / "example.png"
+        page.write_bytes(solid_png(0))
+        with self.assertRaises(ValueError):
+            images.read_scan(1)
+        scan, = images.scan_rows({1: page}, 72)
+        self.assertEqual(images.read_scan(1), scan)
+        self.assertEqual(scan.rows[0], (0, 1, 2))
+        with self.assertRaises(ValueError):
+            images.read_scan(2)
