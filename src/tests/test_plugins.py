@@ -236,6 +236,22 @@ class ExternalTests(unittest.TestCase):
         )
         self.assertTrue(self.output.is_file())
 
+    def test_fallback_uses_scanned_analysis_for_checks_and_disk(self):
+        from dataclasses import replace
+
+        scanned = replace(self.raw, pages=tuple(
+            replace(page, graphics=(Rect(10, 200, 18, 210),)) for page in self.raw.pages
+        ))
+        self.scan.side_effect = lambda *args: scanned
+        with patch.object(self.plugin, "compile", side_effect=UnsupportedLayout("test")), \
+                patch.object(passes, "run") as checks:
+            self.run_book()
+        ctx = checks.call_args.args[0]
+        self.assertEqual(ctx.raw_document.pages, scanned.pages)
+        self.assertEqual(ctx.analysis["recommended_output_dpi"], 288)
+        self.assertEqual(json.loads((self.root / "analysis.json").read_text())["recommended_output_dpi"], 288)
+        self.scan.assert_called_once()
+
     def test_legacy(self):
         self.run_book()
         p = self.root / "configs/text_fix.toml"

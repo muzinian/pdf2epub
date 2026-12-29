@@ -1,6 +1,9 @@
 """TOML transport and diagnostics. Each compiler owns its fields and version."""
 
+import os
+import tempfile
 import tomllib
+from hashlib import sha256
 
 
 def read_config(data, schema=None):
@@ -58,3 +61,70 @@ def ignore_unknown(table, allowed, prefix, warn):
             setting_warning(
                 warn, prefix + name, table[name], "Unknown field", "ignore field", degraded=False
             )
+
+
+def config_for(root, state, plugin, context, report):
+    configs = root / "configs"
+    configs.mkdir(exist_ok=True)
+    path = configs / (plugin.id + ".toml")
+    if path.is_symlink() or any(
+        p.name != path.name and p.name.casefold() == path.name.casefold() for p in configs.iterdir()
+    ):
+        raise ValueError("Unsafe or conflicting plugin configuration path")
+    if path.exists():
+        data = path.read_bytes()
+        validate_config(data, plugin, path, report)
+        return path, data
+    old = root / "book.toml"
+    if (
+        old.exists()
+        and state.get("legacy_owner") == plugin.id
+        and plugin.id not in state.get("configs", {})
+    ):
+        data = old.read_bytes()
+        validate_config(data, plugin, old, report)
+    elif context is None:
+        return None  # First use requires analysis to generate a configuration.
+    else:
+        if plugin.id in state.get("configs", {}) or state.get("plugin") == plugin.id:
+            report.warn(
+                None, "Missing configuration; defaults cannot recover corrections", code="config.missing", path=str(path)
+            )
+        if old.exists() and not state.get("plugin"):
+            report.warn(None, "Ignoring unassigned legacy settings", code="config.legacy", path=str(old))
+        data = plugin.generate_config(context)
+        if not isinstance(data, bytes):
+            raise ValueError("generate_config must return TOML bytes")
+        validate_config(data, plugin, path, report)
+    with tempfile.NamedTemporaryFile(dir=configs) as f:
+        f.write(data)
+        f.flush()
+        os.link(f.name, path)
+    return path, data
+
+
+class Configurations:
+    """One snapshot per compiler, even if a plugin invokes generic more than once."""
+
+    def __init__(self, root, state, report):
+        self.root = root
+        self.state = state
+        self.report = report
+        self.snapshots = {}
+        if (root / "book.toml").exists():
+            state.setdefault("legacy_owner", state.get("plugin"))
+
+    def load(self, plugin, context=None):
+        if plugin.id not in self.snapshots:
+            entry = config_for(self.root, self.state, plugin, context, self.report)
+            if entry is not None:
+                self.snapshots[plugin.id] = entry
+        return self.snapshots.get(plugin.id)
+
+    def verify(self):
+        for path, data in self.snapshots.values():
+            if path.parent.is_symlink() or path.is_symlink() or path.read_bytes() != data:
+                raise ValueError(f"Configuration changed: {path}")
+
+    def fingerprints(self):
+        return {key: sha256(data).hexdigest() for key, (_, data) in self.snapshots.items()}

@@ -1,6 +1,7 @@
 """Raster tools shared by the generic compiler and external plugins."""
 
 import os
+import tempfile
 import subprocess
 from html import escape
 from pathlib import Path
@@ -97,3 +98,27 @@ def graphics(work, source, page):
             min(page.bounds.right, r / d + 2),
             min(page.bounds.bottom, b / d + 2),
         )
+
+
+def renderer(source, raw, folder):
+    def region(page, box=None, dpi=216):
+        if type(page) is not int or not 1 <= page <= len(raw.pages):
+            raise ValueError("Page out of range")
+        if type(dpi) is not int or dpi <= 0:
+            raise ValueError("Expected a positive integer DPI")
+        if box:
+            bounds = raw.pages[page - 1].bounds
+            if not box.overlaps(bounds):
+                raise ValueError("Crop outside page")
+            box = type(box)(
+                max(0, box.left),
+                max(0, box.top),
+                min(box.right, bounds.right),
+                min(box.bottom, bounds.bottom),
+            )
+        with tempfile.TemporaryDirectory(dir=folder) as tmp:
+            output = Path(tmp) / "region.png"
+            render(source, page, dpi, output, folder, box)
+            return output.read_bytes()
+
+    return region
