@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from .checks import CheckResult, CheckStatus
 from .configuration import read_config, setting_warning, ignore_unknown
 from .domain import Diagnostic, Severity, RawDocument, Rect, Source
 from .publication import Compilation, LogicalDocument, Reference, Resource, Symbol
@@ -46,7 +47,7 @@ class CheckContext:
 @dataclass(frozen=True)
 class ValidationPass:
     id: str
-    run: Callable
+    run: Callable[[CheckContext], CheckResult]
     needs: tuple[str, ...] = ()
     mandatory: bool = False
 
@@ -62,6 +63,8 @@ __all__ = [
     "ConfigContext",
     "CompileContext",
     "CheckContext",
+    "CheckResult",
+    "CheckStatus",
     "ValidationPass",
     "UnsupportedLayout",
     "RawDocument",

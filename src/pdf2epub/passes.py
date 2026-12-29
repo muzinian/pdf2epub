@@ -6,7 +6,7 @@ import subprocess
 from collections import Counter
 from pathlib import Path
 
-from .api import ValidationPass
+from .api import CheckResult, CheckStatus, Diagnostic, ValidationPass
 from .tools import CALIBRE
 
 
@@ -23,7 +23,7 @@ def images(ctx, folder, full):
         ctx.epub,
     ]
     subprocess.run(args + ([] if full else ["images-only"]), env=env, check=True)
-    return []
+    return CheckResult()
 
 
 def text(ctx):
@@ -33,9 +33,9 @@ def text(ctx):
         if body is None:
             raise ValueError(f"Missing body in {name}")
         if not "".join(body.itertext()).strip() and not body.findall(".//{*}img"):
-            yield "Review blank content in " + name
+            yield Diagnostic("text.empty", "Review blank content in " + name)
         if re.search("[\ue000-\uf8ff]", "".join(body.itertext())):
-            yield "Review private glyphs in " + name
+            yield Diagnostic("text.glyph", "Review private glyphs in " + name)
 
 
 def source(ctx):
@@ -56,7 +56,10 @@ def source(ctx):
         expected = words(" ".join(lines))
         missing = expected - words(" ".join(docs[name].itertext()))
         if missing.total() > expected.total() * 0.25:
-            yield f"{name}: review {missing.total()} unmatched source words (may be images)"
+            yield Diagnostic(
+                "source.unmatched", f"{name}: review {missing.total()} unmatched source words (may be images)",
+                page=pages[0] if pages else None, details={"pages": pages, "missing": missing.total()},
+            )
 
 
 def layout(ctx):
@@ -64,26 +67,24 @@ def layout(ctx):
     for name in spine:
         paragraphs = ["".join(p.itertext()).strip() for p in docs[name].findall(".//{*}p")]
         if any(a == b and len(a) > 30 for a, b in zip(paragraphs, paragraphs[1:])):
-            yield "Review duplicate paragraphs in " + name
+            yield Diagnostic("layout.duplicate", "Review duplicate paragraphs in " + name)
         if any(el.find(".//{*}a") is not None for el in docs[name].findall(".//{*}a")):
             raise ValueError("Nested link in " + name)
 
 
 def crop(ctx):
-    if not any(r.get("kind") == "image" for r in ctx.records):
-        yield "SKIP: no crop records available"
-        return
-    for record in ctx.records:
-        if record.get("kind") == "image":
-            bounds = record["bounds"]
-            page = ctx.raw_document.pages[record["page"] - 1].bounds
-            if (
-                bounds["left"] < 0
-                or bounds["top"] < 0
-                or bounds["right"] > page.right
-                or bounds["bottom"] > page.bottom
-            ):
-                yield f"Review crop on page {record['page']}"
+    images = [row for row in ctx.records if row.get("kind") == "image"]
+    if not images:
+        return CheckResult.skip("No crop records available")
+    issues = []
+    for record in images:
+        bounds = record["bounds"]
+        number = record["page"]
+        page = ctx.raw_document.pages[number - 1].bounds
+        if not (0 <= bounds["left"] < bounds["right"] <= page.right
+                and 0 <= bounds["top"] < bounds["bottom"] <= page.bottom):
+            issues.append(Diagnostic("crop.bounds", f"Review crop on page {number}", number))
+    return CheckResult.review(issues)
 
 
 def plugin_checks(plugin):
@@ -92,10 +93,10 @@ def plugin_checks(plugin):
 
 def run(ctx, plugin, report, folder, level, extra):
     passes = [
-        ValidationPass("text", text),
+        ValidationPass("text", lambda c: CheckResult.review(text(c))),
         ValidationPass("image", lambda c: images(c, folder, False)),
-        ValidationPass("source", source, ("raw_document",)),
-        ValidationPass("layout", layout),
+        ValidationPass("source", lambda c: CheckResult.review(source(c)), ("raw_document",)),
+        ValidationPass("layout", lambda c: CheckResult.review(layout(c))),
         ValidationPass("crop", crop, ("raw_document", "records")),
         ValidationPass("calibre", lambda c: images(c, folder, True)),
     ]
@@ -107,29 +108,30 @@ def run(ctx, plugin, report, folder, level, extra):
     for item in passes:
         if not item.mandatory and item.id not in selected:
             continue
-        missing = [
-            key
-            for key in item.needs
-            if getattr(ctx, key, None) is None or (key == "records" and not ctx.records)
-        ]
-        row = dict(check=item.id, status="FAIL")
-        report.records.append(row)
-        if missing:
-            if item.mandatory and ctx.compilation:
-                raise ValueError(f"Missing required check inputs: {missing}")
-            row.update(status="SKIP", missing=missing)
-        else:
-            messages = list(item.run(ctx) or ())
-            if item.mandatory and ctx.compilation and any(m.startswith("SKIP:") for m in messages):
-                raise ValueError(f"Missing mandatory check: {item.id}")
-            for msg in messages:
-                report.warn(None, msg, check=item.id)
-            row.update(
-                status="SKIP"
-                if any(m.startswith("SKIP:") for m in messages)
-                else "WARNING"
-                if messages
-                else "PASS",
-                messages=messages,
-            )
-        print(item.id, row["status"], row.get("missing", row.get("messages", []))[:3])
+        execute(item, ctx, report)
+
+
+def evaluate(item, ctx):
+    missing = [key for key in item.needs if getattr(ctx, key, None) is None
+               or (key == "records" and not ctx.records)]
+    if missing:
+        return CheckResult.skip("Missing inputs: " + ", ".join(missing))
+    result = item.run(ctx)
+    if not isinstance(result, CheckResult):
+        raise ValueError(f"Check {item.id} must return CheckResult")
+    return result
+
+
+def execute(item, ctx, report):
+    row = dict(check=item.id, status="FAIL")
+    report.records.append(row)
+    result = evaluate(item, ctx)
+    messages = [issue.reason for issue in result.diagnostics]
+    row["messages"] = messages
+    report.findings.extend(dict(issue.record(), check=item.id) for issue in result.diagnostics)
+    if result.status == CheckStatus.FAIL:
+        raise ValueError(f"Check {item.id} failed: {messages}")
+    if result.status == CheckStatus.SKIP and item.mandatory and ctx.compilation is not None:
+        raise ValueError(f"Missing mandatory check {item.id}: {messages}")
+    row["status"] = result.status.value
+    print(item.id, row["status"], messages[:3])
