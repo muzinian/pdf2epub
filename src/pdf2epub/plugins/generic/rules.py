@@ -70,7 +70,7 @@ class Settings:
 
     def match_crops(self, document):
         for page, blocks in document.pages.items():
-            areas = [b.source.box for group in blocks for b in group.leaves() if b.kind == "image"]
+            areas = [b.crop_source.box for group in blocks for b in group.leaves() if b.kind == "image"]
             self.match_page(page, areas)
 
     def match_page(self, page, areas):

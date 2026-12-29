@@ -68,8 +68,8 @@ def render_images(doc, raw, result, render, dpi, jobs, report):
     for page in raw.pages:
         for group in doc.pages[page.number]:
             for block in group.leaves():
-                if block.kind == "image" and block.source not in tasks:
-                    tasks[block.source] = dpi(block.source)
+                if block.kind == "image" and block.crop_source not in tasks:
+                    tasks[block.crop_source] = dpi(block.crop_source)
 
     def crop(source):
         resolution, _ = tasks[source]
@@ -88,8 +88,8 @@ def render_images(doc, raw, result, render, dpi, jobs, report):
 
 
 def block_markup(block, attrs, runs, links, images, page):
-    source = block.source
     if block.kind == "image":
+        source = block.crop_source
         width = 100 * (source.box.right - source.box.left) / page.bounds.right
         return (f'<figure{attrs}><img src="{images[source]}" alt="Page {page.number}" '
                 f'style="width:{width:.2f}%"/></figure>')

@@ -53,7 +53,7 @@ class VisualTests(unittest.TestCase):
         page = Page(1,"i",Rect(0,0,300,400),0,text,())
         blocks = regions(page, (), ())
         protect_ink(page,blocks)
-        box = blocks[0].source.box
+        box = blocks[0].crop_source.box
         self.assertEqual((box.left,box.top), (0,0))
         self.assertGreater(box.right,40)
         self.assertLess(box.bottom,10.6)
@@ -63,4 +63,5 @@ class VisualTests(unittest.TestCase):
         page = Page(1,"i",Rect(0,0,300,400),0,(row(30,"∑"),),())
         blocks = regions(page, (), ())
         protect_ink(page,blocks)
-        self.assertLess(blocks[0].source.box.top,30)
+        self.assertEqual(blocks[0].source.box.top,30)
+        self.assertLess(blocks[0].crop_source.box.top,30)

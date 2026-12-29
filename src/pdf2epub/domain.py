@@ -116,6 +116,13 @@ class Block:
     target: str = ""
     children: list["Block"] = field(default_factory=list)
     role: str = ""
+    crop_bounds: Rect | None = None
+
+    @property
+    def crop_source(self):
+        if self.crop_bounds is None:
+            return self.source
+        return Source(self.source.page, self.crop_bounds, self.source.lines)
 
     def leaves(self):
         if not self.children:

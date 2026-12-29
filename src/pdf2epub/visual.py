@@ -256,4 +256,4 @@ def protect_ink(page, blocks):
                     left = max(left, (box.left + other.right) / 2)
                 if other.left >= box.right:
                     right = min(right, (box.right + other.left) / 2)
-        block.source = Source(source.page, Rect(left, top, right, bottom), source.lines)
+        block.crop_bounds = Rect(left, top, right, bottom)
