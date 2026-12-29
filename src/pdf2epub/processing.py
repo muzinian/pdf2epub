@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from dataclasses import asdict
 
 from .domain import Block, Document, Source
+from .structured import recover_structure
 from .visual import envelope, height, regions, spaces, title_key
 
 
@@ -74,7 +75,7 @@ def layout(page, report, titles=(), outline=()):
         return [Block("image", Source(page.number, page.bounds, tuple(range(len(page.lines)))))]
     blocks = regions(page, titles, outline)
     for block in blocks:
-        if block.kind == "image":
+        if block.kind == "image" and block.role not in ("code", "columns"):
             report.warn(page.number, "Preserved region", code="layout." + block.role,
                         bounds=asdict(block.source.box), action="crop", degraded=block.role != "graphic")
     return blocks
@@ -105,7 +106,13 @@ def recover(page, blocks, report, *, body_height):
             prev.source = Source(page.number, envelope((prev.source.box, block.source.box)),
                                  prev.source.lines + block.source.lines)
         else:
-            result.append(block)
+            recovery = recover_structure(page, block, len(result) + 1)
+            result.extend(recovery.blocks)
+            report.records.extend(dict(kind="recovery", page=page.number, **asdict(r))
+                                  for r in recovery.records)
+            if block.kind == "image" and block.role in ("code", "columns") and not recovery.records:
+                report.warn(page.number, "Insufficient grid evidence", code="layout." + block.role,
+                            bounds=asdict(block.source.box), action="crop", degraded=True)
     return result
 
 

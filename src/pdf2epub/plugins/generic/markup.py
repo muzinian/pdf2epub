@@ -51,10 +51,15 @@ def check_coverage(page, blocks):
     if claimed != list(range(len(page.lines))):
         raise ValueError(f"Page {page.number}: inconsistent line coverage")
     for b in blocks:
-        if b.kind in ("image", "code"):
+        if b.kind == "image":
             continue
         expected = "".join(page.lines[i].text for i in b.source.lines)
-        if "".join(expected.split()) != "".join(b.text.split()):
+        actual = b.text
+        if b.kind == "code":
+            actual = "".join(f.text for f in b.fragments)
+        if b.kind == "table":
+            actual = "".join(v for row in b.cells for v in row)
+        if "".join(expected.split()) != "".join(actual.split()):
             raise ValueError(f"Page {page.number}: inconsistent fragment coverage")
 
 
@@ -88,6 +93,11 @@ def block_markup(block, attrs, runs, links, images, page):
         width = 100 * (source.box.right - source.box.left) / page.bounds.right
         return (f'<figure{attrs}><img src="{images[source]}" alt="Page {page.number}" '
                 f'style="width:{width:.2f}%"/></figure>')
+    if block.kind == "table":
+        headings = "".join(f'<th scope="col">{escape(v)}</th>' for v in block.cells[0])
+        rows = "".join("<tr>" + "".join(f"<td>{escape(v)}</td>" for v in row) + "</tr>"
+                       for row in block.cells[1:])
+        return f"<table{attrs}><thead><tr>{headings}</tr></thead><tbody>{rows}</tbody></table>"
     if block.kind == "code":
         code = "\n".join(escape(f.text) for f in block.fragments)
         return f"<pre{attrs}><code>{code}</code></pre>"

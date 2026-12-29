@@ -34,6 +34,8 @@ class ArchitectureTests(unittest.TestCase):
                 ):
                     self.assertTrue(name.startswith(".".join(other.split(".")[:3])), (name, other))
                 if name == "pdf2epub.processing":
+                    self.assertIn(other, {"pdf2epub.domain", "pdf2epub.visual", "pdf2epub.structured"})
+                if name == "pdf2epub.structured":
                     self.assertIn(other, {"pdf2epub.domain", "pdf2epub.visual"})
                 if name in ("pdf2epub.domain", "pdf2epub.visual"):
                     self.assertIn(other, {"pdf2epub", "pdf2epub.domain"})

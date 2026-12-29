@@ -47,7 +47,7 @@ def carrier(links, box):
 
 
 def runs_for(page, block, index, bindings):
-    if block.kind in ("image", "code"):
+    if block.kind in ("image", "code", "table"):
         return []
     pieces = list(words(page, block))
     runs = []

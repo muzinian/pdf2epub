@@ -138,6 +138,27 @@ class CodeBlock(Block):
 
 
 @dataclass
+class TableBlock(Block):
+    cells: tuple[tuple[str, ...], ...] = ()
+
+
+@dataclass(frozen=True)
+class RecoveryRecord:
+    source: Source
+    original: str
+    result: str
+    block: str
+    reason: str
+    rule: str
+
+
+@dataclass(frozen=True)
+class RecoveryResult:
+    blocks: tuple[Block, ...]
+    records: tuple[RecoveryRecord, ...] = ()
+
+
+@dataclass
 class Document:
     title: str
     author: str
