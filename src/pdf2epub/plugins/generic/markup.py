@@ -3,22 +3,23 @@
 from html import escape
 
 from .binding import bind
+from .destinations import Destinations
 from ...api import Compilation, LogicalDocument, Reference, Resource, Symbol
 
 
-def toc(outline):
+def toc(outline, destinations):
     root = []
     stack = [(0, root)]
     for level, n, title in outline:
         while len(stack) > 1 and stack[-1][0] >= level:
             stack.pop()
         children = []
-        stack[-1][1].append((n, title, children))
+        stack[-1][1].append((destinations.bookmark(n, title), title, children))
         stack.append((level, children))
 
     def branch(nodes):
         content = "".join(
-            f'<li><a href="symbol:p{n}">{escape(title)}</a>{branch(children)}</li>'
+            f'<li><a href="symbol:{n}">{escape(title)}</a>{branch(children)}</li>'
             for n, title, children in nodes
         )
         return f"<ol>{content}</ol>" if nodes else ""
@@ -57,8 +58,9 @@ def compile_document(doc, raw, render, dpi, report):
     result = Compilation(
         doc.title, "urn:sha256:" + raw.digest, doc.language, (doc.author,) if doc.author else ()
     )
+    destinations = Destinations(doc, raw)
     result.navigation.append(
-        LogicalDocument.from_body("nav", toc(doc.outline), doc.title, doc.language)
+        LogicalDocument.from_body("nav", toc(doc.outline, destinations), doc.title, doc.language)
     )
     images = {}
     for page in raw.pages:
@@ -74,6 +76,7 @@ def compile_document(doc, raw, render, dpi, report):
         check_coverage(page, blocks)
         runs = bind(page, blocks, report)
         for i, b in enumerate(blocks):
+            attrs = destinations.attributes(result, n, i)
             source = b.source
             if b.kind == "image":
                 if source not in images:
@@ -85,17 +88,19 @@ def compile_document(doc, raw, render, dpi, report):
                     )
                 width = 100 * (source.box.right - source.box.left) / page.bounds.right
                 body.append(
-                    f'<figure><img src="{images[source]}" alt="Page {n}" style="width:{width:.2f}%"/></figure>'
+                    f'<figure{attrs}><img src="{images[source]}" alt="Page {n}" style="width:{width:.2f}%"/></figure>'
                 )
                 continue
             if b.kind == "code":
                 body.append(
-                    "<pre><code>" + "\n".join(escape(f.text) for f in b.fragments) + "</code></pre>"
+                    f"<pre{attrs}><code>" + "\n".join(escape(f.text) for f in b.fragments) + "</code></pre>"
                 )
                 continue
             text = "".join(inline(r, links, n) for r in runs[i])
             tag = "h2" if b.kind == "heading" else "p"
-            attrs = ' class="contents"' if b.kind == "contents" else ""
+            if b.kind == "contents":
+                indent = max(0, int(b.role or 1) - 1)
+                attrs += f' class="contents" style="margin-left:{indent}em"'
             body.append(f"<{tag}{attrs}>{text}</{tag}>")
         document = result.add_document(
             LogicalDocument.from_body(key, "".join(body), doc.title, doc.language)
