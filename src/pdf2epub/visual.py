@@ -192,7 +192,7 @@ def add_image(blocks, image, index=None):
             break
     if index is None:
         index = next((i for i, b in enumerate(blocks)
-                      if b.source.box.top > image.source.box.top), index)
+                      if b.source.box.top > image.source.box.top), len(blocks))
     blocks.insert(index, image)
 
 
