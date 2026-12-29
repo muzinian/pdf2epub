@@ -3,12 +3,13 @@
 import json
 import os
 import subprocess
+from io import BytesIO
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from urllib.parse import urlsplit
 
-from .domain import Line, Link, Page, RawDocument, Rect
+from .domain import Line, Link, Page, RawDocument, Rect, TextFragment
 from .imaging import compile_helper, font_environment, graphics, pure_white
 from .tools import ROOT, TOOLS
 
@@ -24,13 +25,31 @@ def safe_url(url):
         return False
 
 
+def bounds_of(node):
+    return Rect(*(float(node.get(key)) for key in ("xMin", "yMin", "xMax", "yMax")))
+
+
 def lines(node, fixed):
+    order = 0
     for group, block in enumerate(node.findall(".//{*}block")):
         for line in block.findall("{*}line"):
-            box = Rect(*(float(line.get(key)) for key in ("xMin", "yMin", "xMax", "yMax")))
-            words = [w.text or "" for w in line.findall("{*}word")]
-            if words:
-                yield Line(box, " ".join(words), group, any(box.overlaps(r) for r in fixed))
+            box = bounds_of(line)
+            fragments = tuple(
+                TextFragment(word.text or "", bounds_of(word), index)
+                for index, word in enumerate(line.findall("{*}word"), order)
+            )
+            order += len(fragments)
+            if fragments:
+                text = " ".join(piece.text for piece in fragments)
+                yield Line(box, text, group, any(box.overlaps(r) for r in fixed), fragments)
+
+
+def page_nodes(xml):
+    # Release XML nodes as soon as their coordinates have been captured.
+    for _, node in ET.iterparse(BytesIO(xml)):
+        if node.tag.split("}")[-1] == "page":
+            yield node
+            node.clear()
 
 
 def extract(source, work, jobs, report):
@@ -45,22 +64,26 @@ def extract(source, work, jobs, report):
         [TOOLS / "pdftotext", "-q", "-cropbox", "-bbox-layout", source, "-"],
         env=font_environment(work),
     )
-    nodes = ET.fromstring(xml).findall(".//{*}page")
-    if not nodes or len(nodes) != len(info["pages"]):
+    nodes = page_nodes(xml)
+    if not info["pages"]:
         raise ValueError("Page count differs between PDFKit and Poppler")
     pages = []
-    for n, (node, data) in enumerate(zip(nodes, info["pages"]), 1):
+    for n, (node, data) in enumerate(zip(nodes, info["pages"], strict=True), 1):
         links = []
-        for a in data["links"]:
-            if 1 <= a.get("page", 0) <= len(nodes):
+        for ordinal, a in enumerate(data["links"], 1):
+            if 1 <= a.get("page", 0) <= len(info["pages"]):
                 target = "#p" + str(a["page"])
             elif safe_url(a.get("url", "")):
                 target = a["url"]
             else:
-                report.warn(n, "Unsupported link destination", code="link.unsupported", bounds=a["box"], degraded=True)
+                report.warn(n, "Unsupported link destination", code="link.unsupported",
+                            ordinal=ordinal, bounds=a["box"], action="keep content", degraded=True)
+                report.records.append(dict(kind="annotation", page=n, ordinal=ordinal,
+                                           bounds=a["box"], status="filtered"))
                 continue
             links.append(
-                Link(Rect(*a["box"]), target, position=tuple(a.get("position", ())) or None)
+                Link(Rect(*a["box"]), target, position=tuple(a.get("position", ())) or None,
+                     ordinal=ordinal)
             )
         bounds = Rect(0, 0, data["width"], data["height"])
         pages.append(

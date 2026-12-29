@@ -7,7 +7,7 @@ from xml.etree.ElementTree import Element
 
 from .checks import CheckResult, CheckStatus
 from .configuration import read_config, setting_warning, ignore_unknown
-from .domain import Diagnostic, Severity, RawDocument, Rect, Source
+from .domain import Diagnostic, Severity, RawDocument, Rect, Source, TextFragment
 from .raster_types import Crop, Images, Raster, Renderer, ScanRows
 from .publication import Compilation, LogicalDocument, Reference, Resource, Symbol
 
@@ -95,6 +95,7 @@ __all__ = [
     "ValidationPass",
     "UnsupportedLayout",
     "RawDocument",
+    "TextFragment",
     "Diagnostic",
     "Severity",
     "Analysis", "Inspection", "WarningHandler", "Renderer",

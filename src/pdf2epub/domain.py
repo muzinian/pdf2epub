@@ -51,12 +51,23 @@ class Rect:
         return left, top, right, bottom
 
 
+@dataclass(frozen=True, slots=True)
+class TextFragment:
+    text: str
+    box: Rect
+    order: int
+    font: str | None = None
+    size: float | None = None
+    color: str | None = None
+
+
 @dataclass(frozen=True)
 class Line:
     box: Rect
     text: str
     group: int
     mono: bool = False
+    fragments: tuple[TextFragment, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -65,6 +76,7 @@ class Link:
     target: str
     label: str = ""
     position: tuple | None = None
+    ordinal: int | None = None
 
 
 @dataclass(frozen=True)
