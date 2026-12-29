@@ -1,6 +1,6 @@
 # pdf2epub
 
-将带文字层的 PDF 转为 EPUB。每本书使用单独目录，原 PDF 只读。内置 generic 适用于单栏正文，阅读顺序不确定时保留图像。复杂公式、跨页段落和多栏页面需要抽查。程序不运行 OCR。
+将带文字层的 PDF 转为 EPUB。每本书使用单独目录，原 PDF 只读。内置 generic 恢复普通正文、目录、部分双栏、等宽代码和简单表格。结构不确定时优先保留局部图像。复杂公式、跨页段落和多栏页面需要抽查。程序不运行 OCR。
 
 ## 从仓库根目录开始
 
@@ -26,11 +26,17 @@ python3 -B -m unittest discover -s tests
 
 配置不是合法的 UTF-8 TOML 或插件不支持其 schema 时停止转换。按提示修复后重跑。单项错误仅影响相应设置，未知字段被忽略并告警，详情见 report.json。普通正文引用无法解析时保留文字并告警，必需人工目标失效时停止发布。
 
+### 通用裁图修正
+
+在已有配置中追加 `[[render.overrides]]`。填写物理页 `page` 和整数 `dpi`，只修正局部图时加上 `bounds`，按左、上、右、下填写可见页左上角起算的 PDF 点坐标。坐标取自成功报告的 `kind=image` 记录。命中顺序为唯一矩形、整页、全书。旧的 `region` 序号会使该条规则跳过并告警。完整示例见[裁图规则](docs/DECISION-RULES.md#8-人工裁图与输出分辨率)。
+
 ## 如何阅读报告
 
 `.pdf2epub/report.json` 记录最近一次进入处理流程的尝试，`published.json` 只在成功发布时更新。仅分析和失败不会覆盖上次成功的证据。`--verify` 只采用与成品摘要匹配的发布记录，兼容旧版成功报告。`--clean` 会一并清理两份报告。
 
 `status` 区分 prepared、published 和 failed。`quality` 为 ok、warning、partial_fallback、generic_fallback 或 failed。局部或整书回退时 `degraded` 为 true。插件调用 `context.warn(page, reason, degraded=True)` 标记实际回退，普通提示只需提供页码和原因。检查 `effective_plugin` 了解实际编译器。
+
+查阅 `records` 时，`blank_page` 标识确认纯白且保留页锚点的页面。`layout.coverage` 按输出块给出原提取行下标，`recovery` 记录结构恢复，`annotation` 按来源物理页和页内顺序给出绑定情况。无法绑定的注释保留可见内容，不追加数字或网址段落。复查 `link.page_only` 可定位有原目的页、缺少唯一页内锚点的跳转。目录印刷数字只用于显示。
 
 ## 校验
 
@@ -38,7 +44,7 @@ python3 -B -m unittest discover -s tests
 
 ## 插件开发
 
-外部插件从 pdf2epub.api 导入类型，声明 api_version = 2、id、generate_config 和 compile。配置由插件解释。可调用 context.compile_generic() 局部修订，或返回自建 Compilation。引擎统一解析引用、打包、校验与发布。编译上下文提供 source、scratch、jobs 和 images。通过 images.scan_rows、crop_many 批处理已有页面图，或用 crop、detect_graphics、is_pure_white 处理单页。单页裁图传入 Crop，旋转和编码由参数指定。校验 Pass 返回 CheckResult，状态与诊断文案独立。参见[可运行样例](src/tests/plugins/)、[架构设计](src/ARCHITECTURE.md)和[术语表](GLOSSARY.md)。
+外部插件从 pdf2epub.api 导入类型，声明 api_version = 2、id、generate_config 和 compile。配置由插件解释。可调用 context.compile_generic() 局部修订，或返回自建 Compilation。引擎统一解析引用、打包、校验与发布。编译上下文提供 source、scratch、jobs 和 images。通过 images.scan_rows 批量扫描已有页面图，用 read_scan 复用同一批次的行统计，crop_many 批量裁图，或用 crop、detect_graphics、is_pure_white 处理单页。单页裁图传入 Crop，旋转和编码由参数指定。校验 Pass 返回 CheckResult，状态与诊断文案独立。参见[可运行样例](src/tests/plugins/)、[架构设计](src/ARCHITECTURE.md)和[术语表](GLOSSARY.md)。
 
 ### 配置与诊断接口
 
