@@ -4,6 +4,8 @@ import re
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
+from .api import Inspection
+
 
 def require(condition, message):
     if not condition:
@@ -92,7 +94,7 @@ def verify(path):
     require("�" not in "".join("".join(docs[f].itertext()) for f in spine), "Unresolved glyph")
     print(f"Checked {len(files)} files, {len(pages)} page anchors, {count} local references")
 
-    return docs, spine, pages
+    return Inspection(docs, spine, pages)
 
 
 def compare(actual, reference):

@@ -2,46 +2,73 @@
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable
+from typing import Callable, NamedTuple, Protocol, TypedDict
+from xml.etree.ElementTree import Element
 
 from .checks import CheckResult, CheckStatus
 from .configuration import read_config, setting_warning, ignore_unknown
 from .domain import Diagnostic, Severity, RawDocument, Rect, Source
+from .raster_types import Crop, Images, Raster, Renderer, ScanRows
 from .publication import Compilation, LogicalDocument, Reference, Resource, Symbol
+
+
+class Analysis(TypedDict):
+    title: str
+    author: str
+    page_count: int
+    outline: tuple[tuple[int, int, str], ...]
+    line_heights_pt: dict[int, int]
+    body_height_pt: int
+    body_left_pt: int | None
+    repeated_margin_text: list[str]
+    recommended_output_dpi: int
+    reason: str
+    uncertainty: str
+    pages: list[dict]
+
+
+class Inspection(NamedTuple):
+    documents: dict[str, Element]
+    spine: list[str]
+    pages: list[int]
+
+
+class WarningHandler(Protocol):
+    def __call__(self, page: int | None, reason: str, **details: object) -> None: ...
 
 
 @dataclass(frozen=True, kw_only=True)
 class ConfigContext:
     raw_document: RawDocument
-    analysis: dict
-    render: Callable
+    analysis: Analysis
+    render: Renderer
 
 
 @dataclass(frozen=True, kw_only=True)
 class CompileContext:
     raw_document: RawDocument
-    analysis: dict
+    analysis: Analysis
     config: bytes
-    render: Callable
-    compile_generic: Callable
+    render: Renderer
+    compile_generic: Callable[[], Compilation] | None
     # Optional batch processing for compilers with native PDF algorithms.
     source: Path
     scratch: Path
     jobs: int
-    prepare_region_tool: Callable
-    warn: Callable
+    images: Images
+    warn: WarningHandler
 
 
 @dataclass(frozen=True, kw_only=True)
 class CheckContext:
     epub: Path
-    inspection: tuple
+    inspection: Inspection
     raw_document: RawDocument | None = None
-    analysis: dict | None = None
+    analysis: Analysis | None = None
     config: bytes | None = None
     records: tuple = ()
     compilation: Compilation | None = None
-    render: Callable | None = None
+    render: Renderer | None = None
 
 
 @dataclass(frozen=True)
@@ -70,6 +97,8 @@ __all__ = [
     "RawDocument",
     "Diagnostic",
     "Severity",
+    "Analysis", "Inspection", "WarningHandler", "Renderer",
+    "Crop", "Images", "Raster", "ScanRows",
     "Rect",
     "Source",
     "Compilation",

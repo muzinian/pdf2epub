@@ -109,7 +109,7 @@ void jpeg(const std::string& path, int w, int h, std::vector<unsigned char>& rgb
     if (std::fclose(fp)) throw std::runtime_error(path);
 }
 
-void save(std::string path, int left, int top, int right, int bottom, bool rotate) {
+void save(std::string path, int left, int top, int right, int bottom, bool rotate, const std::string& format) {
     if (left<0 || top<0 || right>width || bottom>height || left>=right || top>=bottom)
         throw std::invalid_argument("Invalid crop: "+path);
     int w=right-left, h=bottom-top;
@@ -138,7 +138,7 @@ void save(std::string path, int left, int top, int right, int bottom, bool rotat
         pal[(i+40)*3+1]=i/6%6*51;
         pal[(i+40)*3+2]=i%6*51;
     }
-    if (colorful>w*h*.06 || path.find("cover")!=std::string::npos) {
+    if (format=="jpeg" || (format=="auto" && colorful>w*h*.06)) {
         path+=".jpg";
         jpeg(path,w,h,rgb);
     } else {
@@ -162,6 +162,12 @@ int main(int argc,char** argv) try {
         graphics();
         return 0;
     }
+    if (argc==3 && std::string(argv[1])=="--white") {
+        load(std::stoi(argv[2]));
+        bool white = std::all_of(pixels.begin(), pixels.end(), [](unsigned char c) { return c==255; });
+        std::cout << (white ? "white" : "ink") << std::endl;
+        return 0;
+    }
     if (argc>1) {
         for (int i=1; i<argc; ++i) {
             const int page=std::stoi(argv[i]);
@@ -171,11 +177,11 @@ int main(int argc,char** argv) try {
         return 0;
     }
     int page,left,top,right,bottom,rot,last=0;
-    std::string name;
-    while (std::cin >> page >> name >> left >> top >> right >> bottom >> rot) {
+    std::string name, format;
+    while (std::cin >> page >> name >> left >> top >> right >> bottom >> rot >> format) {
         if (page!=last) load(page);
         last=page;
-        save(name,left,top,right,bottom,rot);
+        save(name,left,top,right,bottom,rot,format);
     }
     return std::cin.eof() ? 0 : 1;
 } catch(const std::exception& err) {

@@ -6,7 +6,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import ModuleType
 
-from . import imaging, pdf
+from . import pdf
+from .raster import ImageProcessor
 from .api import Compilation, CompileContext, ConfigContext, UnsupportedLayout
 from .configuration import config_warnings
 from .processing import analyze
@@ -50,7 +51,7 @@ class Compiler:
             raw_document=document, analysis=stats, config=data, render=self.render,
             source=self.source, scratch=self.folder, jobs=self.jobs,
             compile_generic=self.compile_generic if external else None,
-            prepare_region_tool=(lambda: imaging.compile_helper(self.folder)) if external else None,
+            images=ImageProcessor(self.folder, self.render, self.source),
             warn=config_warnings(plugin, path, self.configs.report),
         )
 

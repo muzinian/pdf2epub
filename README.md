@@ -38,7 +38,7 @@ python3 -B -m unittest discover -s tests
 
 ## 插件开发
 
-外部插件从 pdf2epub.api 导入类型，声明 api_version = 2、id、generate_config 和 compile。配置由插件解释。可调用 context.compile_generic() 局部修订，或返回自建 Compilation。引擎统一解析引用、打包、校验与发布。编译上下文另提供 source、scratch、jobs 和 prepare_region_tool 供批量图像处理使用。参见[可运行样例](src/tests/plugins/)、[架构设计](src/ARCHITECTURE.md)和[术语表](GLOSSARY.md)。
+外部插件从 pdf2epub.api 导入类型，声明 api_version = 2、id、generate_config 和 compile。配置由插件解释。可调用 context.compile_generic() 局部修订，或返回自建 Compilation。引擎统一解析引用、打包、校验与发布。编译上下文提供 source、scratch、jobs 和 images。通过 images.scan_rows、crop_many 批处理已有页面图，或用 crop、detect_graphics、is_pure_white 处理单页。单页裁图传入 Crop，旋转和编码由参数指定。校验 Pass 返回 CheckResult，状态与诊断文案独立。参见[可运行样例](src/tests/plugins/)、[架构设计](src/ARCHITECTURE.md)和[术语表](GLOSSARY.md)。
 
 ### 配置与诊断接口
 
