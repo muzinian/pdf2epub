@@ -6,6 +6,7 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 from pdf2epub.workspace import check_target, clean_book, draft_for, locked, save_json
@@ -111,7 +112,10 @@ class ConversionTests(unittest.TestCase):
             out = src.with_suffix(".epub")
             with ZipFile(out) as z:
                 first = z.read("p1.xhtml")
-                self.assertIn(b"A simple paragraph &amp; more.", first)
+                paragraph = ET.fromstring(first).find(".//{*}p")
+                self.assertEqual("".join(paragraph.itertext()), "A simple paragraph & more.")
+                self.assertEqual(paragraph.find("{*}a").text, "A simple paragraph &")
+                self.assertEqual(paragraph.find("{*}a").tail, " more.")
                 self.assertIn(b"<figure>", first)
                 self.assertIn(b'href="p2.xhtml#p2"', first)
                 self.assertIn(b'href="https://example.com/"', first)
