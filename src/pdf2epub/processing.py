@@ -6,7 +6,7 @@ from dataclasses import asdict
 
 from .domain import Block, Document, Source
 from .structured import recover_structure
-from .visual import envelope, height, regions, spaces, title_key
+from .visual import envelope, height, protect_ink, regions, spaces, title_key
 
 
 def analyze(raw):
@@ -165,6 +165,7 @@ def compose(raw, rules, report):
     for page in raw.pages:
         blocks = layout(page, report, titles[page.number], outline)
         pages[page.number] = recover(page, blocks, report, body_height=rules.body_height)
+        protect_ink(page, pages[page.number])
     doc = Document(
         raw.title,
         raw.author,

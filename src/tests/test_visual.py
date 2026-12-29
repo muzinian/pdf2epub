@@ -46,3 +46,21 @@ class VisualTests(unittest.TestCase):
     def test_line_box_leading_does_not_pull_an_entire_column_into_a_crop(self):
         blocks = arrange(row(20, "First"), row(29.7, "∑"), row(39.4, "Last"))
         self.assertEqual([b.kind for b in blocks], ["line", "image", "line"])
+
+    def test_crop_guards_keep_accents_and_respect_page_and_neighbour(self):
+        from pdf2epub.visual import protect_ink
+        text = (row(0, "∑", 0, width=40), row(10.6, "below"))
+        page = Page(1,"i",Rect(0,0,300,400),0,text,())
+        blocks = regions(page, (), ())
+        protect_ink(page,blocks)
+        box = blocks[0].source.box
+        self.assertEqual((box.left,box.top), (0,0))
+        self.assertGreater(box.right,40)
+        self.assertLess(box.bottom,10.6)
+
+    def test_isolated_math_crop_keeps_a_guard_above_the_word_box(self):
+        from pdf2epub.visual import protect_ink
+        page = Page(1,"i",Rect(0,0,300,400),0,(row(30,"∑"),),())
+        blocks = regions(page, (), ())
+        protect_ink(page,blocks)
+        self.assertLess(blocks[0].source.box.top,30)

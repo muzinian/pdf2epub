@@ -230,3 +230,30 @@ def regions(page, titles, outline):
     for rect in page.graphics:
         add_image(blocks, Block("image", Source(page.number, rect), role="graphic"))
     return blocks
+
+
+def protect_ink(page, blocks):
+    """Allow glyph overhang beyond measured boxes without crossing adjacent text."""
+    bounds = page.bounds
+    for block in blocks:
+        source = block.source
+        if block.kind != "image" or not source.lines or source.box == bounds:
+            continue
+        box = source.box
+        left, right = max(0, box.left - 1), min(bounds.right, box.right + 1)
+        top, bottom = max(0, box.top - 1.5), min(bounds.bottom, box.bottom + 0.75)
+        for index, line in enumerate(page.lines):
+            if index in source.lines:
+                continue
+            other = line.box
+            if other.left < right and other.right > left:
+                if other.bottom <= box.top:
+                    top = max(top, (box.top + other.bottom) / 2)
+                if other.top >= box.bottom:
+                    bottom = min(bottom, (box.bottom + other.top) / 2)
+            if other.top < bottom and other.bottom > top:
+                if other.right <= box.left:
+                    left = max(left, (box.left + other.right) / 2)
+                if other.left >= box.right:
+                    right = min(right, (box.right + other.left) / 2)
+        block.source = Source(source.page, Rect(left, top, right, bottom), source.lines)
