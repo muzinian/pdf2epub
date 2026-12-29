@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from ...domain import Link, TextFragment
-from ...visual import spaces
+from ...visual import height, spaces
 
 
 @dataclass
@@ -12,6 +12,7 @@ class Run:
     link: Link | None = None
     prefix: str = ""
     label: bool = False
+    script: str = ""
 
 
 def contains_center(box, word):
@@ -19,10 +20,24 @@ def contains_center(box, word):
             and box.top <= (word.top + word.bottom) / 2 <= box.bottom)
 
 
+def script(piece, line):
+    # A small italic on the same baseline is ordinary text.
+    scale = height(line.box)
+    if not scale or height(piece.box) > 0.65 * scale:
+        return ""
+    center = (piece.box.top + piece.box.bottom) / 2 - line.box.top
+    if center < 0.35 * scale:
+        return "sup"
+    if center > 0.65 * scale:
+        return "sub"
+    return ""
+
+
 def words(page, block):
     for i in block.source.lines:
         line = page.lines[i]
-        yield from line.fragments or (TextFragment(line.text, line.box, i),)
+        for piece in line.fragments or (TextFragment(line.text, line.box, i),):
+            yield piece, script(piece, line)
 
 
 def carrier(links, box):
@@ -34,19 +49,17 @@ def carrier(links, box):
 def runs_for(page, block, index, bindings):
     if block.kind in ("image", "code"):
         return []
-    if not page.links and block.kind != "contents":
-        return [Run(block.text)]
     pieces = list(words(page, block))
     runs = []
-    for i, piece in enumerate(pieces):
+    for i, (piece, style) in enumerate(pieces):
         matches = carrier(page.links, piece.box)
         link = page.links[matches[0]] if matches else None
         label = block.kind == "contents" and i == len(pieces) - 1
-        prefix = spaces(pieces[i-1].text, piece.text) if i else ""
-        if runs and same_run(runs[-1], link, label):
+        prefix = spaces(pieces[i-1][0].text, piece.text) if i and not style else ""
+        if runs and runs[-1].script == style and same_run(runs[-1], link, label):
             runs[-1].text += prefix + piece.text
         else:
-            runs.append(Run(piece.text, link, prefix, label))
+            runs.append(Run(piece.text, link, prefix, label, style))
         for source in matches:
             bindings[source].add((index, len(runs) - 1))
     return runs

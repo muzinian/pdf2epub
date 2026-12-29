@@ -28,3 +28,11 @@ class BindingTests(unittest.TestCase):
         runs, states = self.arrange([(1, "#p2")], "image")
         self.assertFalse(runs)
         self.assertEqual(states, ["unrecovered"])
+
+    def test_small_raised_fragment_is_not_flattened(self):
+        pieces = (TextFragment("base", Rect(0,10,20,20),0), TextFragment("2", Rect(20,8,24,13),1))
+        line = Line(Rect(0,8,24,20), "base 2", 1, fragments=pieces)
+        page = Page(1,"i",Rect(0,0,30,30),0,(line,),())
+        block = Block("paragraph",Source(1,line.box,(0,)),line.text)
+        runs, = bind(page,[block],ConversionReport())
+        self.assertEqual([(r.text, r.script) for r in runs],[("base",""),("2","sup")])

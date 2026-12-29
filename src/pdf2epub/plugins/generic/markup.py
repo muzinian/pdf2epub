@@ -29,6 +29,8 @@ def toc(outline, destinations):
 
 def inline(run, links, page):
     text = escape(run.text)
+    if run.script:
+        text = f"<{run.script}>{text}</{run.script}>"
     link = run.link
     if link and link.target.startswith("#p"):
         dest = link.target[1:]
