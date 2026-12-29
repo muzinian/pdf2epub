@@ -1,5 +1,6 @@
 """Turn the generic layout into unlinked chapters and navigation."""
 
+from concurrent.futures import ThreadPoolExecutor
 from html import escape
 
 from .binding import bind
@@ -57,7 +58,51 @@ def check_coverage(page, blocks):
             raise ValueError(f"Page {page.number}: inconsistent fragment coverage")
 
 
-def compile_document(doc, raw, render, dpi, report):
+def render_images(doc, raw, result, render, dpi, jobs, report):
+    tasks = {}
+    for page in raw.pages:
+        for group in doc.pages[page.number]:
+            for block in group.leaves():
+                if block.kind == "image" and block.source not in tasks:
+                    tasks[block.source] = dpi(block.source)
+
+    def crop(source):
+        resolution, _ = tasks[source]
+        return render(source.page, source.box, resolution)
+
+    images = {}
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        for source, data in zip(tasks, pool.map(crop, tasks), strict=True):
+            resolution, rule = tasks[source]
+            images[source] = result.add_resource(Resource(f"i{len(images) + 1}", data))
+            report.records.append(dict(
+                page=source.page, kind="image", dpi=resolution, rule=rule,
+                rotation=raw.pages[source.page-1].rotation, bounds=vars(source.box),
+            ))
+    return images
+
+
+def block_markup(block, attrs, runs, links, images, page):
+    source = block.source
+    if block.kind == "image":
+        width = 100 * (source.box.right - source.box.left) / page.bounds.right
+        return (f'<figure{attrs}><img src="{images[source]}" alt="Page {page.number}" '
+                f'style="width:{width:.2f}%"/></figure>')
+    if block.kind == "code":
+        code = "\n".join(escape(f.text) for f in block.fragments)
+        return f"<pre{attrs}><code>{code}</code></pre>"
+    actual = "".join(r.text for r in runs)
+    if "".join(actual.split()) != "".join(block.text.split()):
+        raise ValueError(f"Page {page.number}: lost text during link binding")
+    text = "".join(inline(r, links, page.number) for r in runs)
+    tag = "h2" if block.kind == "heading" else "p"
+    if block.kind == "contents":
+        indent = max(0, int(block.role or 1) - 1)
+        attrs += f' class="contents" style="margin-left:{indent}em"'
+    return f"<{tag}{attrs}>{text}</{tag}>"
+
+
+def compile_document(doc, raw, render, dpi, report, jobs=1):
     result = Compilation(
         doc.title, "urn:sha256:" + raw.digest, doc.language, (doc.author,) if doc.author else ()
     )
@@ -65,7 +110,7 @@ def compile_document(doc, raw, render, dpi, report):
     result.navigation.append(
         LogicalDocument.from_body("nav", toc(doc.outline, destinations), doc.title, doc.language)
     )
-    images = {}
+    images = render_images(doc, raw, result, render, dpi, jobs, report)
     for page in raw.pages:
         n = page.number
         key = f"p{n}"
@@ -80,31 +125,7 @@ def compile_document(doc, raw, render, dpi, report):
         runs = bind(page, blocks, report)
         for i, b in enumerate(blocks):
             attrs = destinations.attributes(result, n, i)
-            source = b.source
-            if b.kind == "image":
-                if source not in images:
-                    resolution, rule = dpi(source)
-                    data = render(n, source.box, resolution)
-                    images[source] = result.add_resource(Resource(f"i{len(images) + 1}", data))
-                    report.records.append(
-                        dict(page=n, kind="image", dpi=resolution, rule=rule, rotation=page.rotation, bounds=vars(source.box))
-                    )
-                width = 100 * (source.box.right - source.box.left) / page.bounds.right
-                body.append(
-                    f'<figure{attrs}><img src="{images[source]}" alt="Page {n}" style="width:{width:.2f}%"/></figure>'
-                )
-                continue
-            if b.kind == "code":
-                body.append(
-                    f"<pre{attrs}><code>" + "\n".join(escape(f.text) for f in b.fragments) + "</code></pre>"
-                )
-                continue
-            text = "".join(inline(r, links, n) for r in runs[i])
-            tag = "h2" if b.kind == "heading" else "p"
-            if b.kind == "contents":
-                indent = max(0, int(b.role or 1) - 1)
-                attrs += f' class="contents" style="margin-left:{indent}em"'
-            body.append(f"<{tag}{attrs}>{text}</{tag}>")
+            body.append(block_markup(b, attrs, runs[i], links, images, page))
         document = result.add_document(
             LogicalDocument.from_body(key, "".join(body), doc.title, doc.language)
         )

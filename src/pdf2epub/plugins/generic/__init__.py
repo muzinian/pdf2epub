@@ -63,7 +63,7 @@ def compile(context):
     rules = prepare(raw, context.analysis, context.config, context.warn)
     doc = compose(raw, rules, report)
     rules.match_crops(doc)
-    result = compile_document(doc, raw, context.render, rules.resolution, report)
+    result = compile_document(doc, raw, context.render, rules.resolution, report, context.jobs)
     rules.report_unused()
     result.records.extend(report.records)
     result.diagnostics.extend(report.findings)

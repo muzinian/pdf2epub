@@ -39,3 +39,8 @@ class DestinationTests(unittest.TestCase):
         del blocks[-2:]
         with self.assertRaises(ValueError):
             self.render()
+
+    def test_damaged_text_even_with_complete_line_ids_is_rejected(self):
+        self.doc.pages[1][0].text = "Missing source text"
+        with self.assertRaisesRegex(ValueError, "fragment coverage"):
+            self.render()
