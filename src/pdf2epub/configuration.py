@@ -21,7 +21,7 @@ def validate_config(data, plugin, path, report):
         report.warn(
             None,
             message,
-            severity="error",
+            severity="error", code="config.invalid",
             path=str(path),
             plugin=plugin.id,
             field="TOML" if syntax else "schema",
@@ -49,7 +49,7 @@ def setting_warning(warn, field, value, reason, action, *, degraded=True):
         value = repr(value)
     if isinstance(value, str):
         value = value[:160]
-    warn(None, reason, field=field, value=value, action=action, degraded=degraded)
+    warn(None, reason, code="config.field", field=field, value=value, action=action, degraded=degraded)
 
 
 def ignore_unknown(table, allowed, prefix, warn):

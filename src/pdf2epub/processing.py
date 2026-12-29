@@ -85,14 +85,14 @@ def layout(page, report):
         if any(rect.overlaps(b.source.box) for rect in page.graphics for b in blocks):
             reason = "Ambiguous code or math bounds"
     if reason:
-        report.warn(page.number, reason, action="page_image", degraded=True)
+        report.warn(page.number, reason, code="layout.page_image", action="page_image", degraded=True)
         blocks = [Block("image", Source(page.number, page.bounds, tuple(range(len(ordered)))))]
     else:
         for block in blocks:
             if block.kind == "image":
-                report.warn(page.number, "Preserved code or math", bounds=asdict(block.source.box))
+                report.warn(page.number, "Preserved code or math", code="layout.formula", bounds=asdict(block.source.box))
         for rect in page.graphics:
-            report.warn(page.number, "Preserved non-text region", bounds=asdict(rect))
+            report.warn(page.number, "Preserved non-text region", code="layout.graphic", bounds=asdict(rect))
             blocks.append(Block("image", Source(page.number, rect)))
         blocks.sort(key=lambda b: b.source.box.top)
     return attach_links(page, blocks, report)
@@ -130,7 +130,7 @@ def attach_links(page, blocks, report):
                     link.target,
                 )
             )
-            report.warn(page.number, "Link rendered separately", target=link.target, degraded=True)
+            report.warn(page.number, "Link rendered separately", code="link.unbound", target=link.target, degraded=True)
     return blocks
 
 

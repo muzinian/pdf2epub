@@ -58,10 +58,10 @@ def config_for(root, state, plugin, context, report):
     else:
         if plugin.id in state.get("configs", {}) or state.get("plugin") == plugin.id:
             report.warn(
-                None, "Missing configuration; defaults cannot recover corrections", path=str(path)
+                None, "Missing configuration; defaults cannot recover corrections", code="config.missing", path=str(path)
             )
         if old.exists() and not state.get("plugin"):
-            report.warn(None, "Ignoring unassigned legacy settings", path=str(old))
+            report.warn(None, "Ignoring unassigned legacy settings", code="config.legacy", path=str(old))
         data = plugin.generate_config(context)
         if not isinstance(data, bytes):
             raise ValueError("generate_config must return TOML bytes")
@@ -105,7 +105,7 @@ def outcome(info, report, status):
     elif any(item.get("degraded") for item in report.findings):
         quality = "partial_fallback"
     else:
-        quality = "warning" if report.findings else "ok"
+        quality = "warning" if report.warnings else "ok"
     return dict(
         status=status, quality=quality, **info, **asdict(report),
         degraded=quality in ("partial_fallback", "generic_fallback"),
@@ -149,7 +149,7 @@ def run(
         bound = state.get("plugin")
         if plugin is generic and bound and bound != generic.id:
             message = f"当前 PDF 已绑定插件 {bound}，本次使用 generic，未应用该插件的修正。"
-            report.warn(None, message, bound_plugin=bound)
+            report.warn(None, message, code="plugin.binding", bound_plugin=bound)
             print("WARNING:", message)
         stage = "configuration"
         # Migrate the legacy owner before another plugin can replace its binding.
@@ -231,7 +231,7 @@ def run(
                             )
                         )
                     except UnsupportedLayout as exc:
-                        report.warn(None, str(exc), action="generic")
+                        report.warn(None, str(exc), code="plugin.unsupported", action="generic", degraded=True)
                         info.update(reason="unsupported_layout")
                         effective = generic
                         book = base()
@@ -309,7 +309,7 @@ def run(
             raise RuntimeError(
                 f"EPUB already published at {output}; failed to save report"
             ) from exc
-        if report.findings:
-            if "bound_plugin" not in report.findings[0]:
-                print("WARNING:", report.findings[0]["reason"])
-            print(f"{len(report.findings)} warnings; see {root / 'report.json'}")
+        if report.warnings:
+            if "bound_plugin" not in report.warnings[0]:
+                print("WARNING:", report.warnings[0]["reason"])
+            print(f"{len(report.warnings)} warnings; see {root / 'report.json'}")

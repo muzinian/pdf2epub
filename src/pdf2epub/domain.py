@@ -1,6 +1,7 @@
 """Page coordinates in points. Document blocks never contain output markup."""
 
 from dataclasses import dataclass, field
+from enum import StrEnum
 from math import ceil, floor, isfinite, ulp
 
 
@@ -132,11 +133,38 @@ class Document:
     labels: dict[int, str]
 
 
+class Severity(StrEnum):
+    INFO = "info"
+    WARNING = "warning"
+    ERROR = "error"
+
+
+@dataclass(frozen=True)
+class Diagnostic:
+    code: str
+    reason: str
+    page: int | None = None
+    severity: Severity = Severity.WARNING
+    degraded: bool = False
+    action: str = ""
+    details: dict = field(default_factory=dict)
+
+    def record(self):
+        return dict(self.details, code=self.code, reason=self.reason, page=self.page,
+                    severity=Severity(self.severity).value, degraded=self.degraded,
+                    action=self.action)
+
+
 @dataclass
 class ConversionReport:
     findings: list[dict] = field(default_factory=list)
     records: list[dict] = field(default_factory=list)
 
-    def warn(self, page, reason, **details):
-        details.setdefault("severity", "warning")
-        self.findings.append(dict(page=page, reason=reason, **details))
+    def warn(self, page, reason, *, code="plugin.warning", severity=Severity.WARNING,
+             degraded=False, action="", **details):
+        issue = Diagnostic(code, reason, page, Severity(severity), degraded, action, details)
+        self.findings.append(issue.record())
+
+    @property
+    def warnings(self):
+        return [f for f in self.findings if f["severity"] == Severity.WARNING]

@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from html import escape
 from xml.dom import Node, minidom
 
+from .domain import Diagnostic
+
 XHTML = "http://www.w3.org/1999/xhtml"
 EPUB = "http://www.idpf.org/2007/ops"
 
@@ -128,7 +130,9 @@ class Compilation:
                     hits.append(el)
         if len(hits) != 1:
             self.diagnostics.append(
-                dict(page=page, reason="Expected one correction target", matches=len(hits), degraded=True)
+                Diagnostic("edit.target_count", "Expected one correction target", page,
+                           degraded=True, action="keep original",
+                           details={"matches": len(hits), "anchor": anchor, "image": image}).record()
             )
             return None
         return hits[0]

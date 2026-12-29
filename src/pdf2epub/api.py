@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Callable
 
 from .configuration import read_config, setting_warning, ignore_unknown
-from .domain import RawDocument, Rect, Source
+from .domain import Diagnostic, Severity, RawDocument, Rect, Source
 from .publication import Compilation, LogicalDocument, Reference, Resource, Symbol
 
 
@@ -65,6 +65,8 @@ __all__ = [
     "ValidationPass",
     "UnsupportedLayout",
     "RawDocument",
+    "Diagnostic",
+    "Severity",
     "Rect",
     "Source",
     "Compilation",

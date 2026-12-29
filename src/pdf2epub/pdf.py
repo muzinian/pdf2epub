@@ -57,7 +57,7 @@ def extract(source, work, jobs, report):
             elif safe_url(a.get("url", "")):
                 target = a["url"]
             else:
-                report.warn(n, "Unsupported link destination", bounds=a["box"], degraded=True)
+                report.warn(n, "Unsupported link destination", code="link.unsupported", bounds=a["box"], degraded=True)
                 continue
             links.append(
                 Link(Rect(*a["box"]), target, position=tuple(a.get("position", ())) or None)
