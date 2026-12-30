@@ -22,6 +22,7 @@ NAMESPACES = {
     "http://www.w3.org/1998/Math/MathML",
     "http://www.w3.org/2000/svg",
 }
+FONTS = {"font/otf": "otf", "font/ttf": "ttf", "font/woff": "woff", "font/woff2": "woff2"}
 TYPES = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif"}
 
 
@@ -207,11 +208,14 @@ def link(book, report, *, filenames=None, split_before=None):
 
     images, used = {}, set()
 
-    def resource(key):
+    def resource(key, *, css=False):
         item = book.resources.get(key)
-        if not item or item.id != key or item.mime not in TYPES or not item.data:
+        font = css and item and item.mime in FONTS
+        extensions = FONTS if font else TYPES
+        folder = "fonts" if font else "img"
+        if not item or item.id != key or item.mime not in extensions or not item.data:
             raise ValueError(f"Missing or invalid resource {key}")
-        path = f"img/{identifier(key)}.{TYPES[item.mime]}"
+        path = f"{folder}/{identifier(key)}.{extensions[item.mime]}"
         images[path] = item
         return path
 
@@ -223,7 +227,7 @@ def link(book, report, *, filenames=None, split_before=None):
             token = match[1].strip().strip("'\"")
             if not token.startswith("resource:"):
                 raise ValueError("Unmanaged CSS resource")
-            return "url(" + resource(token[9:]) + ")"
+            return "url(" + resource(token[9:], css=True) + ")"
 
         return re.sub(r"url\s*\(([^)]*)\)", replace, value, flags=re.I)
 
@@ -310,7 +314,8 @@ def link(book, report, *, filenames=None, split_before=None):
     cover = resource(book.cover) if book.cover else ""
     files["package.opf"] = package(book, spine, images, maths, svgs, "toc" in names, cover).encode()
     files.update({name: item.data for name, item in images.items()})
-    report.records.append(dict(images=len(images), sections=len(spine)))
+    font_count = sum(path.startswith("fonts/") for path in images)
+    report.records.append(dict(images=len(images)-font_count, fonts=font_count, sections=len(spine)))
     return {
         "mimetype": b"application/epub+zip",
         "META-INF/container.xml": CONTAINER.encode(),

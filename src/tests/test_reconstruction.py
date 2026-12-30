@@ -1,12 +1,19 @@
 """Synthetic checks at the PDF evidence, layout and EPUB resource boundaries."""
 
 from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from xml.etree import ElementTree as ET
 
-from pdf2epub.domain import ConversionReport, GlyphStyle, Line, Link, Rect, TextFragment
-from pdf2epub.plugins.generic.markup import STYLE
+from pdf2epub.api import Resource
+from pdf2epub.domain import ConversionReport, GlyphStyle, Line, Link, RawDocument, Rect, TextFragment
+from pdf2epub.epub.writer import link, write
+from pdf2epub.plugins.generic import prepare
+from pdf2epub.plugins.generic.markup import STYLE, compile_document
 from pdf2epub.print_layout import rule
+from pdf2epub.processing import analyze, compose
+from pdf2epub.verify import verify
 from pdf2epub.visual import envelope
 from test_paragraphs import paragraphs, row
 from test_print_layout import build, page
@@ -19,6 +26,15 @@ def piece(text, x=10, y=20, size=10, width=5):
 
 def line(*words):
     return Line(envelope(w.box for w in words), " ".join(w.text for w in words), 1, fragments=words)
+
+
+def compilation(sheet):
+    raw = RawDocument("Sample", "", (sheet,), ())
+    report = ConversionReport()
+    rules = prepare(raw, analyze(raw), b"schema=1")
+    doc = compose(raw, rules, report)
+    rules.match_crops(doc)
+    return compile_document(doc, raw, lambda *args: b"crop", rules.resolution, report), report
 
 
 class RecoveryTests(unittest.TestCase):
@@ -52,3 +68,19 @@ class RecoveryTests(unittest.TestCase):
         self.assertNotIn(b"text-indent:-", STYLE)
         self.assertIn(b"p.item,p.hanging", STYLE)
         self.assertIn(b"math,.math,.operator{text-indent:0", STYLE)
+
+    def test_font_is_an_explicit_css_resource_only(self):
+        book, report = compilation(page([row(20,"A sentence.")]))
+        self.assertFalse(book.resources)
+        uri = book.add_resource(Resource("face", b"synthetic font bytes", "font/otf"))
+        book.style += f'@font-face{{font-family:Demo;src:url({uri})}}'.encode()
+        files = link(book, report)
+        self.assertIn(b"url(fonts/face.otf)", files["style.css"])
+        self.assertIn(b'media-type="font/otf"',files["package.opf"])
+        with TemporaryDirectory() as directory:
+            output = Path(directory)/"sample.epub"
+            write(files,output)
+            verify(output)
+        book.cover = "face"
+        with self.assertRaises(ValueError):
+            link(book, report)

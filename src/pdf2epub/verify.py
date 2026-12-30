@@ -69,15 +69,18 @@ def verify(path):
                 if fn.startswith("img/") and f != "package.opf":
                     used.add(fn)
                 count += 1
+    for root in docs.values():
+        for node in root.iter():
+            used.update(re.findall(r"url\(((?:img|fonts)/[^)]+)\)", node.get("style", "")))
     with ZipFile(path) as z:
         if "style.css" in files:
-            used.update(re.findall(r"url\((img/[^)]+)\)", z.read("style.css").decode()))
+            used.update(re.findall(r"url\(((?:img|fonts)/[^)]+)\)", z.read("style.css").decode()))
     used.update(
         i.get("href")
         for i in docs["package.opf"].iter(ns + "item")
         if "cover-image" in i.get("properties", "").split()
     )
-    require(used == {f for f in files if f.startswith("img/")}, "Unused image")
+    require(used == {f for f in files if f.startswith(("img/", "fonts/"))}, "Unused or missing resource")
     spine = [items[x.get("idref")] for x in docs["package.opf"].iter(ns + "itemref")]
     pages = [
         int(i.get("id")[1:])

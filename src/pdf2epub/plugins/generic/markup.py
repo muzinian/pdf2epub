@@ -11,12 +11,12 @@ from .destinations import Destinations
 from ...api import Compilation, LogicalDocument, Reference, Resource, Symbol
 
 STYLE = b"""
-body{line-height:1.5;margin:5%;font-family:serif}
+body{line-height:1.5;margin:5%;font-family:"Latin Modern Roman","Times New Roman",serif}
 img{max-width:100%;height:auto} pre{white-space:pre-wrap}
 p{margin:.45em 0} p.indent:before{content:"";display:inline-block;width:1em}
-.sans{font-family:sans-serif}
-.serif{font-family:serif}
-.mono{font-family:monospace}
+.sans{font-family:"Latin Modern Sans","Helvetica Neue",Arial,sans-serif}
+.serif{font-family:"Latin Modern Roman","Times New Roman",serif}
+.mono{font-family:"Latin Modern Mono",Menlo,monospace}
 .linked-image{position:relative;display:block;max-width:100%;margin:auto}
 .linked-image img{display:block;width:100%}
 .linked-image a{position:absolute;display:block}
@@ -24,7 +24,7 @@ p{margin:.45em 0} p.indent:before{content:"";display:inline-block;width:1em}
 .operator{font-size:1.25em;line-height:1;vertical-align:middle}
 .math,.operator,math{font-family:"STIX Two Math","Cambria Math","STIXGeneral",serif}
 .overline{text-decoration:overline}
-.end-mark{float:right;margin-left:.5em;font-style:normal;font-family:serif}
+.end-mark{float:right;margin-left:.5em;font-style:normal;font-family:"Latin Modern Roman","Times New Roman",serif}
 p.item,p.hanging{position:relative;padding-left:3.5em;text-indent:0}
 .marker{position:absolute;left:0;top:0;width:3em;text-align:right;text-indent:0}
 math,.math,.operator{text-indent:0;white-space:normal}
@@ -35,6 +35,13 @@ p.attribution{text-align:right;margin:.15em 6% 1em}
 aside.footnote{font-size:.85em;margin:1em 0 .4em;line-height:1.35}
 aside.footnote p{margin:0}
 """
+
+
+def stylesheet(family):
+    if family == "sans":
+        return STYLE.replace(b'"Latin Modern Roman","Times New Roman",serif',
+                             b'"Latin Modern Sans","Helvetica Neue",Arial,sans-serif', 1)
+    return STYLE
 
 
 def toc(outline, destinations):
@@ -219,7 +226,7 @@ def compile_document(doc, raw, render, dpi, report, jobs=1):
         doc.title, "urn:sha256:" + raw.digest, doc.language, (doc.author,) if doc.author else ()
     )
     family = body_family(raw.pages)
-    result.style = STYLE if family == "serif" else STYLE.replace(b"font-family:serif", b"font-family:sans-serif", 1)
+    result.style = stylesheet(family)
     destinations = Destinations(doc, raw)
     result.navigation.append(
         LogicalDocument.from_body("nav", toc(doc.outline, destinations), doc.title, doc.language)
