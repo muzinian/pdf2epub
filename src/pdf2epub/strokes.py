@@ -75,6 +75,36 @@ def accent_index(word, line, bar):
             return i
 
 
+def numeric_fraction(line, bar):
+    """Only accept one centred horizontal stroke between two attested numbers."""
+    center = (bar.left + bar.right) / 2
+    indices = [i for i, w in enumerate(line.fragments) if w.box.left < center < w.box.right]
+    if not indices or len(indices) > 2 or indices[-1]-indices[0] != len(indices)-1:
+        return
+    words = line.fragments[indices[0]:indices[-1]+1]
+    if any(not w.text.isdecimal() or w.overlines or w.fraction for w in words):
+        return
+    if len(words) == 1 and words[0].digit_stack:
+        top, bottom = words[0].digit_stack
+        digits = tuple(words[0].text)
+    elif len(words) == 2:
+        upper, lower = sorted(words, key=lambda w: w.box.top)
+        top, bottom = upper.box, lower.box
+        digits = (upper.text, lower.text)
+    else:
+        return
+    if not (top.top < bar.top < bottom.bottom and top.bottom <= bottom.top
+            and top.bottom-1 <= bar.top <= bottom.top+1
+            and abs(top.bottom-bar.top) < 3 and abs(bottom.top-bar.top) < 3
+            and all(abs(b.left+b.right-2*center) <= 2 for b in (top, bottom))
+            and abs(max(top.right-top.left, bottom.right-bottom.left)-(bar.right-bar.left)) <= 1):
+        return
+    box = Rect(min(top.left, bottom.left), top.top, max(top.right, bottom.right), bottom.bottom)
+    word = replace(words[0], box=box, fraction=digits, text="".join(w.text for w in words),
+                   styles=tuple(s for w in words for s in (w.styles or (None,)*len(w.text))))
+    return replace(line, fragments=line.fragments[:indices[0]]+(word,)+line.fragments[indices[-1]+1:])
+
+
 def apply_strokes(page, report):
     if not page.strokes or page.rotation:
         return page
@@ -86,6 +116,14 @@ def apply_strokes(page, report):
             report.records.append(dict(kind="end_mark", page=page.number, line=index, symbol="□"))
     for bar in page.strokes:
         if bar.bottom-bar.top > .03 or any(b.overlaps(bar) for b in page.graphics):
+            continue
+        fractions = [(i, f) for i, line in enumerate(lines)
+                     if not line.mono and line.box.top < bar.top < line.box.bottom
+                     and (f := numeric_fraction(line, bar))]
+        if len(fractions) == 1:
+            i, lines_i = fractions[0]
+            lines[i] = lines_i
+            report.records.append(dict(kind="fraction", page=page.number, line=i))
             continue
         hits = []
         uncertain = set()

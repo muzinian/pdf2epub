@@ -81,7 +81,7 @@ def inline(run, links, page, family="serif", allow_math=True, images=None):
         text = f"<em>{text}</em>"
     if run.script:
         text = f"<{run.script}>{text}</{run.script}>"
-    if any(word.styles or word.overlines or word.join_hyphen or "̃" in word.text or "≅" in word.text for _, word, _ in run.words):
+    if any(word.fraction or word.styles or word.overlines or word.join_hyphen or "̃" in word.text or "≅" in word.text for _, word, _ in run.words):
         text = render_inline(run.words, family, allow_math)
     link = run.link
     if link and link.target.startswith("#p"):

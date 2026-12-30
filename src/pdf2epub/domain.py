@@ -73,6 +73,8 @@ class TextFragment:
     overlines: tuple[int, ...] = ()
     join_hyphen: bool = False
     inline_crop: Rect | None = None
+    digit_stack: tuple[Rect, Rect] | None = None
+    fraction: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True)

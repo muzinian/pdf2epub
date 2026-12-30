@@ -18,7 +18,7 @@ def blackboard(letter):
     return letter
 
 
-OPERATORS = "⋄⋆∗∼≡≤≥≠⊂⊃∈∉∩∪→←⇒↔×÷⊥⊤¬∘⊕⊗∧∨∣≅◦⟨⟩"
+OPERATORS = "⋄⋆∗∼≡≤≥≠≢≇↦⟼⊂⊃∈∉∩∪→←⇒↔×÷⊥⊤¬∘⊕⊗∧∨∣≅◦⟨⟩"
 PRIMES = "′″‴"
 PARTS = re.compile(r"[^\W\d_]+|\d+|.", re.DOTALL)
 
@@ -32,10 +32,11 @@ class Token:
     accent: bool | str = False
     box: Rect | None = None
     gap_em: float = 0
+    fraction: tuple[str, str] | None = None
 
     @property
     def special(self):
-        return self.accent or (self.style and self.style.family in ("math", "ams")) \
+        return self.fraction or self.accent or (self.style and self.style.family in ("math", "ams")) \
             or self.value in OPERATORS + PRIMES
 
     @property
@@ -74,11 +75,18 @@ def fragments(words):
             continue
         distance = measured_gap(previous, piece)
         previous = piece
+        if piece.fraction:
+            yield Token("⁄".join(piece.fraction), gap, box=piece.box, fraction=piece.fraction)
+            continue
         styles = piece.styles or (None,)*len(text)
         def key(i):
             return styles[i], i if i in piece.overlines else None
         for (style, accent), indices in groupby(range(len(text)), key):
             segment = "".join(glyph(text[i], style) for i in indices)
+            # A symbol-font mapsto stem can be decoded as a digit. Require
+            # the complete arrow in one symbol run, never a standalone seven.
+            if style and style.family == "math" and re.search(r"symbols|cmsy", style.font, re.I):
+                segment = segment.replace("7−→", "⟼").replace("7→", "↦")
             for value in PARTS.findall(segment):
                 yield Token(value, gap, style, script, accent is not None, piece.box, distance)
                 gap, distance = "", 0
@@ -87,11 +95,17 @@ def fragments(words):
 def tokens(words):
     pending = None
     for part in fragments(words):
+        if pending and pending.value == "̸" and part.value in ("=", "≡", "≅"):
+            a, b = pending.box, part.box
+            if (a == b or (abs(a.left-b.left) < .2 and a.top < b.bottom and b.top < a.bottom)):
+                pending = replace(part, value={"=": "≠", "≡": "≢", "≅": "≇"}[part.value],
+                                  gap=pending.gap, gap_em=pending.gap_em)
+                continue
         if pending and len(part.value) == 1:
             a, b = pending.box, part.box
             raised = (part.value == "ˆ" and len(pending.value) == 1 and pending.value.isalpha()
                       and a.overlaps(b) and b.top < a.top and b.bottom < a.bottom)
-            if raised or (combining(part.value) and not part.gap):
+            if raised or (combining(part.value) and part.value != "̸" and not part.gap):
                 mark = "̂" if raised else part.value
                 if len(pending.value) == 1 and mark in MARKS and not pending.accent:
                     pending = replace(pending, accent=mark)
@@ -112,12 +126,17 @@ def mark_text(part):
 
 
 def atom(part):
+    if part.fraction:
+        top, bottom = part.fraction
+        return f"<mfrac><mn>{escape(top)}</mn><mn>{escape(bottom)}</mn></mfrac>"
     value = part.value
     kind = "mn" if value.isdecimal() else "mi" if value.isalpha() else "mo"
     variant = ""
     if kind == "mi" and part.style:
         if part.style.bold:
             variant = ' mathvariant="bold"'
+        elif part.style.family == "sans":
+            variant = ' mathvariant="sans-serif" class="sans"'
         elif value in FUNCTIONS or (part.style.family == "serif" and not part.style.italic):
             variant = ' mathvariant="normal"'
     if value in ("⋄", "⋆"):
@@ -125,10 +144,13 @@ def atom(part):
     if value in PRIMES:
         variant = ' lspace="0" rspace="0"'
     # Stretchy arrows can reserve a full extra line between the shaft and tilde.
-    fixed = ' stretchy="false"' if part.accent == "̃" and value in ("→", "⟶") else ""
+    arrow = part.accent == "̃" and value in ("→", "⟶")
+    fixed = ' stretchy="false"' if arrow else ""
     node = f"<{kind}{variant}{fixed}>{escape(value)}</{kind}>"
     if part.accent:
         mark = mark_text(part)
+        if mark == "̂" and len(value) == 1:
+            fixed = ' stretchy="false"'
         node = f'<mover accent="true">{node}<mo{fixed}>{escape(MARKS.get(mark, mark))}</mo></mover>'
     return node
 
@@ -189,6 +211,12 @@ def mathml(items):
 def formula(items):
     """Leave prose delimiters outside. A font switch alone cannot make text a formula."""
     start, end = 0, len(items)
+    # A separated numeric label belongs to the prose, including section numbers.
+    if end >= 3 and items[0].value.isdecimal() and items[1].value == ".":
+        after = 3 if items[2].value.isdecimal() and not items[2].gap else 2
+        label = after == 2 or (items[0].style and items[0].style.family == "sans")
+        if label and after < end and items[after].gap and not items[1].gap:
+            start = after
     while start < end and items[start].value in ".,:)]}⟩":
         start += 1
     while end > start and items[end-1].value in ".,:([{⟨":
@@ -196,7 +224,7 @@ def formula(items):
     if not any(t.special for t in items[start:end]):
         return
     expr = items[start:end]
-    if not (any(t.accent for t in expr) or
+    if not (any(t.accent or t.fraction for t in expr) or
             (len(expr) > 1 and any(t.value in OPERATORS + "=+−" or t.script for t in expr))):
         return
     if any(sum(t.value == a for t in expr) != sum(t.value == b for t in expr)

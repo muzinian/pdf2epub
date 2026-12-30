@@ -66,6 +66,15 @@ def aligned(line, spans):
             uniform = values[0] if len(set(values)) == 1 else None
             piece = replace(piece, styles=values, italic=all(v and v.italic for v in values),
                             font=uniform.font if uniform else None, size=uniform.size if uniform else None)
+        # A bbox word may concatenate two vertically stacked digits. Keep
+        # independent span geometry so a real fraction bar can confirm it.
+        if len(piece.text) == 2 and piece.text.isdecimal() and not line.mono:
+            hits = sorted(((b, t) for b, t, _ in spans if len(t) == 1 and t.isdecimal()
+                           and abs(b.left-piece.box.left) < 1 and abs(b.right-piece.box.right) < 1),
+                          key=lambda hit: hit[0].top)
+            if (len(hits) == 2 and hits[0][0].bottom <= hits[1][0].top
+                    and hits[0][1]+hits[1][1] == piece.text):
+                piece = replace(piece, digit_stack=(hits[0][0], hits[1][0]))
         fragments.append(piece)
     return replace(line, fragments=tuple(fragments))
 
