@@ -177,3 +177,12 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(note_rules(examples+[more],10)[4],{bar})
         protected = replace(more,links=(Link(bar,"#p1"),))
         self.assertNotIn(4,note_rules(examples+[protected],10))
+
+    def test_stacked_relations_without_surrounding_words(self):
+        for upper, lower, expected in [("∼", "=", "≅"), ("∼", "=⇒", "⟹"), ("̸", "=", "≠")]:
+            first = line(piece("P",10),piece(lower,25,width=10))
+            second = line(piece(upper,25,18,width=0 if upper=="̸" else 10),piece("Q",40))
+            fixed = reconstruct_page(page([first,second]),10,ConversionReport())
+            body, _, _ = build(fixed)
+            self.assertIn(expected,"".join(body.find(".//{*}math").itertext()))
+            self.assertIsNone(body.find(".//{*}figure"))

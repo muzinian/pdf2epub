@@ -5,6 +5,7 @@ from itertools import chain
 import re
 
 from .domain import Rect, Source
+from .strokes import terminal_box
 from .visual import envelope, height, risk, script, visual_rows
 
 
@@ -77,6 +78,8 @@ def overlay(first, second, scale):
         return
     if base.text == "=":
         return "≅"
+    if base.text == "=⇒":
+        return "⟹̃"
     if base.text in ("−→", "→", "⟶"):
         return ("⟶" if base.text == "−→" else base.text) + "̃"
 
@@ -98,13 +101,21 @@ def reassemble(page, ids):
     lines = [page.lines[i] for i in ids]
     if (len(ids) < 2 or risk(lines, False) != "overprint"
             or any(not l.fragments or l.terminal for l in lines)
-            or not any(re.search(r"[^\W\d_]{2,}", l.text) for l in lines)):
+            or any(l.absorbed_by is not None for l in lines)):
         return
     box = envelope(l.box for l in lines)
     if any(b.overlaps(box) for b in page.graphics):
         return
     scale = max(height(l.box) for l in lines)
-    words = sorted(chain.from_iterable(l.fragments for l in lines), key=lambda w: w.box.left)
+    prose = any(re.search(r"[^\W\d_]{2,}", l.text) for l in lines)
+    words = sorted(chain.from_iterable(l.fragments for l in lines),
+                   key=lambda w: (w.box.left, w.text == "̸"))
+    # A slash of zero advance can be emitted before or after the printed base.
+    # Resolve it last so that a tilde and equals first become one relation.
+    for i in range(1, len(words)):
+        if (words[i-1].text == "̸" and words[i].text in ("=", "∼")
+                and abs(words[i-1].box.left-words[i].box.left) < .2):
+            words[i-1], words[i] = words[i], words[i-1]
     reference = replace(lines[0], box=box, fragments=tuple(words))
     resolved, output = [], []
     for word in words:
@@ -113,6 +124,10 @@ def reassemble(page, ids):
             continue
         prior = output[-1]
         gap = word.box.left - prior.box.right
+        if (gap > 2*scale and word is words[-1] and word.text in ("△", "□", "∎")
+                and prior.text.endswith((".", "!", "?"))):
+            output.append(word)
+            continue
         if gap > 2*scale:
             return
         if gap >= -.12*scale:
@@ -124,7 +139,8 @@ def reassemble(page, ids):
                 or any(w.overlines for w in pair)):
             return
         if (word.text in ("′", "″", "‴") and script(prior, reference) == "sub"
-                and word.box.bottom <= prior.box.top + .05*scale):
+                and word.box.bottom <= prior.box.top + .15*scale):
+            resolved.append("prime")
             output.append(word)
             continue
         if ({script(w, reference) for w in pair} == {"sup", "sub"}
@@ -134,13 +150,23 @@ def reassemble(page, ids):
             resolved.append("subsup")
             continue
         value = overlay(*pair, scale)
+        if (word.text == "̸" and abs(word.box.left-prior.box.left) < .2
+                and word.box.top < prior.box.bottom and prior.box.top < word.box.bottom):
+            value = {"=": "≠", "≡": "≢", "≅": "≇"}.get(prior.text)
+        if not value and not prose:
+            return
         crop = None if value else local_crop(page, pair, scale)
         if not value and not crop:
             return
         resolved.append(value or "inline_crop")
-        output[-1] = replace(prior, text=value or prior.text+word.text, box=bounds, styles=(),
+        output[-1] = replace(prior, text=value or prior.text+word.text, box=bounds,
+                             styles=(None,)*len(value) if value else (),
                              inline_crop=crop, italic=False)
-    if resolved:
+    if not resolved and prose and all(l.group == lines[0].group for l in lines):
+        main = max(lines, key=lambda l: len(l.text))
+        if all(not l.text.strip("′″‴") for l in lines if l is not main):
+            resolved.append("prime")
+    if resolved and (prose or any(v not in ("subsup", "inline_crop") for v in resolved)):
         return rebuild(reference, output), resolved
 
 
@@ -171,6 +197,12 @@ def reconstruct_page(page, scale, report):
         if "inline_crop" in changes:
             report.warn(page.number, "Isolated overprinted symbols", code="layout.inline_crop",
                         action="inline_crop", degraded=True, lines=ids)
+    merged = replace(page, lines=tuple(lines))
+    for rect in page.graphics:
+        index = terminal_box(merged, rect)
+        if index is not None and not lines[index].terminal:
+            lines[index] = replace(lines[index], terminal=rect)
+            report.records.append(dict(kind="end_mark", page=page.number, line=index, symbol="□"))
     return replace(page, lines=tuple(lines))
 
 

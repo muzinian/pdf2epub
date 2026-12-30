@@ -18,7 +18,7 @@ def blackboard(letter):
     return letter
 
 
-OPERATORS = "⋄⋆∗∼≡≤≥≠≢≇↦⟼⊂⊃∈∉∩∪→←⇒↔×÷⊥⊤¬∘⊕⊗∧∨∣≅◦⟨⟩"
+OPERATORS = "⋄⋆∗∼≡≤≥≠≢≇↦⟼⊂⊃∈∉∩∪→⟶←⇒⟹↔×÷⊥⊤¬∘⊕⊗∧∨∣≅◦⟨⟩"
 PRIMES = "′″‴"
 PARTS = re.compile(r"[^\W\d_]+|\d+|.", re.DOTALL)
 
@@ -144,7 +144,7 @@ def atom(part):
     if value in PRIMES:
         variant = ' lspace="0" rspace="0"'
     # Stretchy arrows can reserve a full extra line between the shaft and tilde.
-    arrow = part.accent == "̃" and value in ("→", "⟶")
+    arrow = part.accent == "̃" and value in ("→", "⟶", "⟹")
     fixed = ' stretchy="false"' if arrow else ""
     node = f"<{kind}{variant}{fixed}>{escape(value)}</{kind}>"
     if part.accent:
