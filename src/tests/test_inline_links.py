@@ -45,3 +45,13 @@ class BindingTests(unittest.TestCase):
         runs, = bind(page,[Block("line",Source(1,line.box,(0,)),line.text)],report)
         self.assertIsNone(runs[0].link)
         self.assertEqual([r["status"] for r in report.records],["unrecovered"]*2)
+
+    def test_two_separate_numeric_hits_leave_the_dash_and_punctuation_unlinked(self):
+        line = Line(Rect(10, 20, 40, 30), "12–15)", 0)
+        links = (Link(Rect(25, 20, 37, 30), "#p9"), Link(Rect(9, 20, 21, 30), "#p6"))
+        page = Page(1, "i", Rect(0, 0, 100, 200), 0, (line,), links)
+        report = ConversionReport()
+        runs, = bind(page, [Block("paragraph", Source(1, line.box, (0,)), line.text)], report)
+        self.assertEqual([(r.text, r.link and r.link.target) for r in runs],
+                         [("12", "#p6"), ("–", None), ("15", "#p9"), (")", None)])
+        self.assertEqual([r["carriers"] for r in report.records], [[(0, 2)], [(0, 0)]])

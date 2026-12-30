@@ -3,10 +3,28 @@
 from concurrent.futures import ThreadPoolExecutor
 from html import escape
 
+from ...mathematics import render_inline
+from ...typography import body_family
 from .binding import bind
 from .continuations import connect
 from .destinations import Destinations
 from ...api import Compilation, LogicalDocument, Reference, Resource, Symbol
+
+STYLE = b"""
+body{line-height:1.5;margin:5%;font-family:serif}
+img{max-width:100%;height:auto} pre{white-space:pre-wrap}
+.sans{font-family:sans-serif}
+.serif{font-family:serif}
+.mono{font-family:monospace}
+.linked-image{position:relative;display:block;max-width:100%;margin:auto}
+.linked-image img{display:block;width:100%}
+.linked-image a{position:absolute;display:block}
+.linked-image a:focus{outline:2px solid currentColor}
+.operator{font-size:1.25em;line-height:1;vertical-align:middle}
+.math,.operator,math{font-family:"STIX Two Math","Cambria Math","STIXGeneral",serif}
+.overline{text-decoration:overline}
+.end-mark{float:right;margin-left:.5em;font-style:normal;font-family:serif}
+"""
 
 
 def toc(outline, destinations):
@@ -26,13 +44,22 @@ def toc(outline, destinations):
         )
         return f"<ol>{content}</ol>" if nodes else ""
 
-    return '<nav epub:type="toc">' + branch(root) + "</nav>"
+    pages = "".join(
+        f'<li><a href="symbol:p{n}">{escape(label)}</a></li>'
+        for n, label in destinations.labels.items()
+    )
+    return ('<nav epub:type="toc">' + branch(root) + "</nav>"
+            '<nav epub:type="page-list" hidden="hidden"><ol>' + pages + "</ol></nav>")
 
 
-def inline(run, links, page):
+def inline(run, links, page, family="serif", allow_math=True):
     text = escape(run.text)
+    if run.italic:
+        text = f"<em>{text}</em>"
     if run.script:
         text = f"<{run.script}>{text}</{run.script}>"
+    if any(word.styles or word.overlines or word.join_hyphen for _, word, _ in run.words):
+        text = render_inline(run.words, family, allow_math)
     link = run.link
     if link and link.target.startswith("#p"):
         dest = link.target[1:]
@@ -41,13 +68,11 @@ def inline(run, links, page):
         text = f'<a href="ref:">{text}</a>'
     elif link:
         text = f'<a href="{escape(link.target)}">{text}</a>'
-    if run.label:
-        text = f'<span class="printed-page">{text}</span>'
     return run.prefix + text
 
 
-def check_coverage(page, blocks):
-    claimed = sorted(i for b in blocks for i in b.source.lines)
+def check_coverage(page, blocks, omitted=()):
+    claimed = sorted([i for b in blocks for i in b.source.lines] + list(omitted))
     if claimed != list(range(len(page.lines))):
         raise ValueError(f"Page {page.number}: inconsistent line coverage")
     for b in blocks:
@@ -87,10 +112,31 @@ def render_images(doc, raw, result, render, dpi, jobs, report):
     return images
 
 
-def block_markup(block, attrs, runs, links, images, page):
+def image_hit(run, crop, page, links):
+    link = run.link
+    rect = link.box
+    dx, dy = crop.right-crop.left, crop.bottom-crop.top
+    style = (f"left:{100*(rect.left-crop.left)/dx:.4f}%;top:{100*(rect.top-crop.top)/dy:.4f}%;"
+             f"width:{100*(rect.right-rect.left)/dx:.4f}%;height:{100*(rect.bottom-rect.top)/dy:.4f}%")
+    label = " ".join(w.text for line in page.lines for w in line.fragments
+                     if rect.overlaps(w.box)) or link.target
+    target = link.target
+    if target.startswith("#p"):
+        dest = target[1:]
+        pos = (int(dest[1:]), *link.position) if link.position else None
+        links.append(Reference(pdf=dest, source_page=page.number, position=pos))
+        target = "ref:"
+    return f'<a href="{escape(target)}" style="{style}" aria-label="{escape(label)}"></a>'
+
+
+def block_markup(block, attrs, runs, links, images, page, family="serif"):
     if block.kind == "image":
         source = block.crop_source
         width = 100 * (source.box.right - source.box.left) / page.bounds.right
+        if runs:
+            hits = "".join(image_hit(run, source.box, page, links) for run in runs)
+            return (f'<figure{attrs}><span class="linked-image" style="width:{width:.2f}%">'
+                    f'<img src="{images[source]}" alt="Page {page.number}"/>{hits}</span></figure>')
         return (f'<figure{attrs}><img src="{images[source]}" alt="Page {page.number}" '
                 f'style="width:{width:.2f}%"/></figure>')
     if block.kind == "table":
@@ -104,7 +150,14 @@ def block_markup(block, attrs, runs, links, images, page):
     actual = "".join(r.text for r in runs)
     if "".join(actual.split()) != "".join(block.text.split()):
         raise ValueError(f"Page {page.number}: lost text during link binding")
-    text = "".join(inline(r, links, page.number) for r in runs)
+    # Check all original fragments above, but display only the title of confirmed entries.
+    visible = [r for r in runs if not r.label]
+    if block.end_mark and visible and visible[-1].text == block.end_mark and not visible[-1].link:
+        visible.pop()
+    parts = [inline(r, links, page.number, family, block.kind != "contents") for r in visible]
+    text = "".join(parts)
+    if block.end_mark:
+        text += f'<span class="end-mark">{escape(block.end_mark)}</span>'
     tag = "h2" if block.kind == "heading" else "p"
     if block.kind == "contents":
         indent = max(0, int(block.role or 1) - 1)
@@ -116,6 +169,8 @@ def compile_document(doc, raw, render, dpi, report, jobs=1):
     result = Compilation(
         doc.title, "urn:sha256:" + raw.digest, doc.language, (doc.author,) if doc.author else ()
     )
+    family = body_family(raw.pages)
+    result.style = STYLE if family == "serif" else STYLE.replace(b"font-family:serif", b"font-family:sans-serif", 1)
     destinations = Destinations(doc, raw)
     result.navigation.append(
         LogicalDocument.from_body("nav", toc(doc.outline, destinations), doc.title, doc.language)
@@ -131,11 +186,12 @@ def compile_document(doc, raw, render, dpi, report, jobs=1):
         ]
         links = []
         blocks = [b for parent in doc.pages[n] for b in parent.leaves()]
-        check_coverage(page, blocks)
-        runs = bind(page, blocks, report)
+        omitted = doc.omitted_lines.get(n, ())
+        check_coverage(page, blocks, omitted)
+        runs = bind(page, blocks, report, destinations)
         for i, b in enumerate(blocks):
             attrs = destinations.attributes(result, n, i)
-            body.append(block_markup(b, attrs, runs[i], links, images, page))
+            body.append(block_markup(b, attrs, runs[i], links, images, page, family))
         document = result.add_document(
             LogicalDocument.from_body(key, "".join(body), doc.title, doc.language)
         )
@@ -146,7 +202,7 @@ def compile_document(doc, raw, render, dpi, report, jobs=1):
         for node, ref in zip(refs, links, strict=True):
             result.add_reference(node, ref)
         report.records.append(dict(
-            kind="layout", page=n, source_lines=len(page.lines), blocks=len(blocks),
+            kind="layout", page=n, source_lines=len(page.lines), blocks=len(blocks), omitted=omitted,
             coverage=[dict(kind=b.kind, lines=b.source.lines, reason=b.role) for b in blocks],
         ))
     connect(result, raw, doc, report)

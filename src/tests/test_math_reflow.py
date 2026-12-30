@@ -6,6 +6,8 @@ from xml.etree import ElementTree as ET
 
 from pdf2epub.api import CheckContext, GlyphStyle, Token, mathml, render_inline
 from pdf2epub.domain import Block, ConversionReport, Line, Link, Page, RawDocument, Rect, Source, TextFragment
+from pdf2epub.plugins.generic.binding import bind
+from pdf2epub.plugins.generic.markup import block_markup
 from pdf2epub.strokes import apply_strokes
 from pdf2epub.typography import italic_fragments
 from pdf2epub.visual import regions, script
@@ -31,6 +33,29 @@ class TypographyTests(TestCase):
         self.assertEqual(render_inline([("", word, "")]), '(<span class="math">ℝ</span>)')
         self.assertEqual(word.text, "(R)")
         self.assertEqual(render_inline([("", replace(word, styles=()), "")]), "(R)")
+
+    def test_bold_and_family_survive_under_one_link(self):
+        line = single("Term", w=28)
+        xml = ET.fromstring('<page width="200" height="300">'
+                            '<fontspec id="1" family="Sans" size="10"/>'
+                            '<text left="5" top="50" width="28" height="10" font="1">'
+                            '<b>Term</b></text></page>')
+        doc = italic_fragments(sheet(line, links=(Link(line.box, "#p1"),)), xml)
+        blocks = regions(doc, (), ())
+        runs, = bind(doc, blocks, ConversionReport())
+        markup = block_markup(blocks[0], "", runs, [], {}, doc)
+        self.assertIn('<a href="ref:"><span class="sans"><strong>Term</strong></span></a>', markup)
+
+    def test_prime_is_not_a_second_superscript_and_keeps_close_bracket(self):
+        line = single("x")
+        pieces = (line.fragments[0], TextFragment("′", Rect(16,49,18,53),1),
+                  TextFragment("]", Rect(19,50,22,60),2))
+        line = replace(line, fragments=pieces, text="x ′ ]")
+        doc = sheet(line, links=())
+        runs, = bind(doc, regions(doc, (), ()), ConversionReport())
+        self.assertEqual(runs[0].text, "x′]")
+        self.assertFalse(script(pieces[1], line))
+        self.assertEqual(script(replace(pieces[1], text="4"), line), "sup")
 
     def test_script_is_not_inferred_from_a_double_struck_baseline(self):
         word = TextFragment("R", Rect(12,55,18,60), 1, styles=(GlyphStyle("MSBM10",10,"ams"),))
@@ -71,6 +96,37 @@ class FlowTests(TestCase):
             blocks = regions(apply_strokes(doc,ConversionReport()), (), ())
             self.assertEqual(any(b.kind=="image" for b in blocks), not valid)
             self.assertEqual(blocks[0].end_mark, "□" if valid else "")
+
+    def test_real_image_annotation_is_relative_to_crop_and_conflicts_abstain(self):
+        rect = Rect(20,20,120,80)
+        block = Block("image",Source(1,rect),role="graphic")
+        hit = Link(Rect(30,26,50,38),"#p2")
+        doc = sheet(links=(hit,))
+        runs, = bind(doc,[block],ConversionReport())
+        refs = []
+        markup = block_markup(block,"",runs,refs,{block.source:"data"},doc)
+        self.assertIn("left:10.0000%;top:10.0000%",markup)
+        self.assertEqual(refs[0].pdf,"p2")
+        other = replace(hit,target="#p3")
+        self.assertEqual(bind(sheet(links=(hit,other)),[block],ConversionReport()),[[]])
+
+    def test_adjacent_section_hits_do_not_capture_punctuation_or_merge(self):
+        line = single("§4.8(a)(ii).", w=58)
+        links = tuple(Link(Rect(a,50,b,60),f"#p{i}") for i,(a,b) in
+                      enumerate(((5,25),(24,41),(40,60)), 1))
+        doc = sheet(line, links=links)
+        block = Block("paragraph", Source(1, line.box, (0,)), line.text)
+        runs, = bind(doc, [block], ConversionReport())
+        self.assertEqual([(r.text, r.link.target if r.link else None) for r in runs],
+                         [("§4.8","#p1"),("(a)","#p2"),("(ii)","#p3"),(".",None)])
+
+    def test_lone_margin_destination_and_ambiguous_columns(self):
+        from pdf2epub.plugins.generic.destinations import position_block
+        block = Block("paragraph", Source(1,Rect(30,30,110,42),(1,)), "Body")
+        other = Block("paragraph", Source(1,Rect(124,30,200,42),(2,)), "Column")
+        self.assertEqual(position_block([block],10,33),0)
+        self.assertIsNone(position_block([block,other],10,33))
+        self.assertIsNone(position_block([block],0,33))
 
     def test_small_double_struck_subscript_remains_a_subscript(self):
         word = TextFragment("R", Rect(12,55,18,60), 1, size=7, styles=(GlyphStyle("MSBM7",7,"ams"),))

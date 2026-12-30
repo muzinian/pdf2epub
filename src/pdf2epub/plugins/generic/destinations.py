@@ -3,9 +3,9 @@
 import re
 from collections import defaultdict
 
-from .binding import contains_center
 from ...api import Symbol
-from ...visual import height, title_key
+from ...domain import Link
+from ...visual import contains_center, height, printed_label, title_key
 
 
 def position_block(blocks, x, y):
@@ -21,7 +21,18 @@ def position_block(blocks, x, y):
     containing = [i for i, block in enumerate(blocks)
                   if block.source.box.left <= x <= block.source.box.right
                   and block.source.box.top <= y <= block.source.box.bottom]
-    return containing[0] if len(containing) == 1 else None
+    if containing:
+        return containing[0] if len(containing) == 1 else None
+    # Some destinations point into the left margin. Require one row at the
+    # requested height, with no intervening column or whitespace jump.
+    row = [(i, b) for i,b in enumerate(blocks) if b.source.box.top <= y <= b.source.box.bottom]
+    if len(row) == 1:
+        i, b = row[0]
+        box = b.source.box
+        if (b.kind in ("heading", "paragraph") and b.source.lines
+                and 0 < box.left-x <= 2*height(box)/len(b.source.lines)):
+            return i
+    return None
 
 
 class Destinations:
@@ -30,8 +41,11 @@ class Destinations:
         self.titles = defaultdict(list)
         self.locations = defaultdict(set)
         self.numbered = defaultdict(list)
+        self.labels = doc.labels
+        self.bookmarks = defaultdict(set)
         for _, n, title in doc.outline:
             self.numbered[n, title.split()[0]].append(title_key(title))
+            self.bookmarks[title_key(title)].add(n)
         self.levels = {(n, title_key(title)): level for level, n, title in doc.outline}
         pages = {n: [b for parent in blocks for b in parent.leaves()] for n, blocks in doc.pages.items()}
         for page in raw.pages:
@@ -56,6 +70,30 @@ class Destinations:
         for number, blocks in pages.items():
             self.align_contents(blocks, raw.pages[number - 1], pages)
 
+    def contents_target(self, block, before, last, link):
+        """Confirm a separate folio. Never strip digits belonging to a known title."""
+        label = last.text
+        parts = block.text.rsplit(maxsplit=1)
+        if len(parts) != 2 or parts[1] != label or not printed_label(label):
+            return None
+        title = title_key(parts[0])
+        if not title or title_key(block.text) in self.bookmarks or parts[0].endswith((",", "，")):
+            return None
+        separate = last.box.left - before.box.right >= height(last.box)
+        if link:
+            if not link.target.startswith("#p"):
+                return None
+            n = int(link.target[2:])
+            if n in self.bookmarks.get(title, ()) or (separate and self.labels.get(n) == label):
+                return link
+            return None
+        matches = [n for n in self.bookmarks.get(title, ()) if self.labels[n] == label]
+        if len(matches) == 1:
+            n = matches[0]
+            block.role = str(self.levels[n, title])
+            return Link(block.source.box, "symbol:" + self.bookmark(n, parts[0]))
+        return None
+
     def match_source(self, page, blocks, title):
         """Allow wrapped headings or a numbered heading with a symbolic spelling."""
         key = title_key(title)
@@ -74,6 +112,9 @@ class Destinations:
         box = blocks[i].source.box
         if i and box.top - blocks[i-1].source.box.bottom >= height(box):
             self.titles[page.number, key].append(i)
+            if blocks[i].kind == "paragraph" and len(blocks[i].source.lines) == 1:
+                blocks[i].kind = "heading"
+                blocks[i].role = ""
 
     def align_contents(self, blocks, page, pages):
         for block in blocks:
