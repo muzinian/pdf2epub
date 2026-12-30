@@ -118,7 +118,9 @@ def scan_graphics(raw, source, work, jobs, report):
             return replace(page, white=pure_white(work, source, page.number))
         if not page.lines or page.rotation:
             return page
-        return replace(page, graphics=tuple(graphics(work, source, page)))
+        arrows = []
+        regions = tuple(graphics(work, source, page, arrows))
+        return replace(page, graphics=regions, arrows=tuple(arrows))
 
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         return replace(raw, pages=tuple(apply_strokes(p, report) for p in pool.map(scan, raw.pages)))

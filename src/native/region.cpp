@@ -29,6 +29,43 @@ void load(int page) {
     png_image_free(&image);
 }
 
+// Inspect the original raster before text masking can erase an arrowhead.
+// Require an uninterrupted shaft and two receding wings at just one end.
+void arrows() {
+    auto ink=[](int x,int y) {
+        auto v=&pixels[(size_t(y)*width+x)*3];
+        return std::min({v[0],v[1],v[2]})<235;
+    };
+    for (int y=5; y<height-5; ++y) {
+        for (int x=0; x<width;) {
+            if (!ink(x,y)) { ++x; continue; }
+            int left=x;
+            while (x<width && ink(x,y)) ++x;
+            int right=x-1;
+            if (left<2 || right>=width-2 || x-left<16 || x-left>100) continue;
+            auto tip=[&](int end, int step) {
+                for (int sign: {-1,1}) {
+                    for (int d=1; d<=4; ++d) {
+                        int k=-1;
+                        while (k<=6 && !ink(end+step*k,y+sign*d)) ++k;
+                        if (k>6 || k<d-2 || k>d+2) return false;
+                    }
+                }
+                return true;
+            };
+            bool l=tip(left,1),r=tip(right,-1);
+            if (l==r) continue;
+            bool clear=true;
+            for (int i=left; i<=right; ++i) {
+                if (l ? i-left<7 : right-i<7) continue;
+                if (ink(i,y-2) || ink(i,y+2)) { clear=false; break; }
+            }
+            if (clear) std::cout << "arrow " << left << " " << y << " " << x
+                                 << (l ? " left" : " right") << "\n";
+        }
+    }
+}
+
 // Only used for generic PDFs. Mask text extents, then join nearby ink rows.
 void graphics() {
     int x,y,r,b;
@@ -159,6 +196,7 @@ void save(std::string path, int left, int top, int right, int bottom, bool rotat
 int main(int argc,char** argv) try {
     if (argc==3 && std::string(argv[1])=="--graphics") {
         load(std::stoi(argv[2]));
+        arrows();
         graphics();
         return 0;
     }

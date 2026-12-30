@@ -75,6 +75,7 @@ class TextFragment:
     inline_crop: Rect | None = None
     digit_stack: tuple[Rect, Rect] | None = None
     fraction: tuple[str, str] | None = None
+    above: str = ""
 
 
 @dataclass(frozen=True)
@@ -111,6 +112,7 @@ class Page:
     white: bool | None = None
     strokes: tuple[Rect, ...] = ()
     side_figures: tuple["Source", ...] = ()
+    arrows: tuple[tuple[Rect, str], ...] = ()
 
 
 @dataclass(frozen=True)

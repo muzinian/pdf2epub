@@ -70,7 +70,7 @@ def render(source, page, dpi, output, work, box=None):
         raise ValueError(f"Page {page}: missing render")
 
 
-def graphics(work, source, page):
+def graphics(work, source, page, arrows=None):
     """Find remaining ink after masking extracted text. Keep one raster at a time."""
     raster = work / "pages" / f"p-{page.number:04}.png"
     render(source, page.number, ANALYSIS_DPI, raster, work)
@@ -91,6 +91,13 @@ def graphics(work, source, page):
     raster.unlink()
     d = ANALYSIS_DPI / 72
     for row in result.stdout.splitlines():
+        if row.startswith("arrow "):
+            if arrows is not None:
+                _, left, top, right, direction = row.split()
+                y = (int(top)+.5)/d
+                shaft = Rect(int(left)/d, y, int(right)/d, y)
+                arrows.append((shaft, "←" if direction == "left" else "→"))
+            continue
         x, y, r, b = map(int, row.split())
         yield Rect(
             max(0, x / d - 2),
