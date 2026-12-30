@@ -11,6 +11,7 @@ from pdf2epub.plugins.generic.markup import block_markup
 from pdf2epub.strokes import apply_strokes
 from pdf2epub.typography import italic_fragments
 from pdf2epub.visual import regions, script
+from test_paragraphs import paragraphs, row
 
 
 def single(text, x=5, y=50, w=10, h=10):
@@ -80,6 +81,17 @@ class TypographyTests(TestCase):
 
 
 class FlowTests(TestCase):
+    def test_roman_sequence_and_inline_references(self):
+        items, _ = paragraphs([row(10,"Conditions:"), row(22,"(i) alpha;"),
+                               row(34,"(ii) beta;"), row(46,"(iii) gamma.")])
+        self.assertEqual(len(items), 4)
+        self.assertEqual(sum('class="marker"' in item for item in items), 3)
+        for text in ("Use (i) foo and (ii) bar.", "Refer to stages (i) and (ii)."):
+            inline, _ = paragraphs([row(10, text)])
+            self.assertEqual(inline, ["<p>"+text+"</p>"])
+        wrapped, _ = paragraphs([row(10, "Refer to parts"), row(22, "(i) and (ii) below.")])
+        self.assertEqual(len(wrapped), 1)
+
     def test_end_symbol_is_not_a_second_column(self):
         a = single("Done.", w=90)
         b = single("△", x=170)

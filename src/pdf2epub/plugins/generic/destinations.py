@@ -5,6 +5,7 @@ from collections import defaultdict
 
 from ...api import Symbol
 from ...domain import Link
+from ...print_layout import note_link
 from ...visual import contains_center, height, printed_label, title_key
 
 
@@ -40,6 +41,7 @@ class Destinations:
         self.anchors = {}
         self.titles = defaultdict(list)
         self.locations = defaultdict(set)
+        self.notes = {}
         self.numbered = defaultdict(list)
         self.labels = doc.labels
         self.bookmarks = defaultdict(set)
@@ -51,6 +53,9 @@ class Destinations:
         for page in raw.pages:
             blocks = pages[page.number]
             for i, block in enumerate(blocks):
+                if block.kind == "footnote":
+                    link = note_link(page, page.lines[block.source.lines[0]])
+                    self.notes[page.number, *link.position] = i
                 if block.kind == "heading":
                     self.titles[page.number, title_key(block.text)].append(i)
             for _, n, title in doc.outline:
@@ -63,7 +68,9 @@ class Destinations:
                 n = int(a.target[2:])
                 if n not in pages:
                     continue
-                i = position_block(pages[n], *a.position)
+                i = self.notes.get((n, *a.position))
+                if i is None:
+                    i = position_block(pages[n], *a.position)
                 if i is not None:
                     self.locations[n, i].add((n, *a.position))
                     self.anchor(n, i)

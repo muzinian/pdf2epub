@@ -13,6 +13,7 @@ from ...api import Compilation, LogicalDocument, Reference, Resource, Symbol
 STYLE = b"""
 body{line-height:1.5;margin:5%;font-family:serif}
 img{max-width:100%;height:auto} pre{white-space:pre-wrap}
+p{margin:.45em 0} p.indent{text-indent:1em}
 .sans{font-family:sans-serif}
 .serif{font-family:serif}
 .mono{font-family:monospace}
@@ -24,6 +25,13 @@ img{max-width:100%;height:auto} pre{white-space:pre-wrap}
 .math,.operator,math{font-family:"STIX Two Math","Cambria Math","STIXGeneral",serif}
 .overline{text-decoration:overline}
 .end-mark{float:right;margin-left:.5em;font-style:normal;font-family:serif}
+p.hanging{margin-left:2em;text-indent:-1.5em}
+.marker{display:inline-block;min-width:1.25em;text-indent:0}
+blockquote{margin:1em 6%}
+blockquote.epigraph{text-align:right;margin:1em 6% 0}
+p.attribution{text-align:right;margin:.15em 6% 1em}
+aside.footnote{font-size:.85em;margin:1em 0 .4em;line-height:1.35}
+aside.footnote p{margin:0}
 """
 
 
@@ -155,14 +163,53 @@ def block_markup(block, attrs, runs, links, images, page, family="serif"):
     if block.end_mark and visible and visible[-1].text == block.end_mark and not visible[-1].link:
         visible.pop()
     parts = [inline(r, links, page.number, family, block.kind != "contents") for r in visible]
+    if (block.role in ("item", "hanging") and len(parts) > 1
+            and runs[0].text == block.text.split(maxsplit=1)[0]):
+        parts[0] = '<span class="marker">' + parts[0] + '</span>'
     text = "".join(parts)
     if block.end_mark:
         text += f'<span class="end-mark">{escape(block.end_mark)}</span>'
+    if block.kind == "footnote":
+        return (f'<aside{attrs} class="footnote" epub:type="footnote" role="doc-footnote">'
+                f'<p>{text}</p></aside>')
+    if block.role in ("epigraph", "inset"):
+        return f'<blockquote{attrs} class="{block.role}"><p>{text}</p></blockquote>'
     tag = "h2" if block.kind == "heading" else "p"
     if block.kind == "contents":
         indent = max(0, int(block.role or 1) - 1)
         attrs += f' class="contents" style="margin-left:{indent}em"'
+    elif block.role in ("item", "hanging", "indent", "attribution"):
+        attrs += f' class="{block.role}"'
     return f"<{tag}{attrs}>{text}</{tag}>"
+
+
+def note_references(document, result, destinations, page):
+    """Backlinks are generated navigation, separate from original PDF annotations."""
+    notes = {node.getAttribute("id"): node for node in document.root.getElementsByTagName("aside")}
+    if not notes:
+        return
+    for node in document.root.getElementsByTagName("a"):
+        ref = result.references.get(node)
+        if (not ref or ref.position not in destinations.notes or ref.position[0] != page
+                or not node.getElementsByTagName("sup")):
+            continue
+        key = destinations.anchor(page, destinations.notes[ref.position])
+        if key not in notes:
+            continue
+        node.setAttribute("epub:type", "noteref")
+        node.setAttribute("role", "doc-noteref")
+        note = notes.pop(key)
+        marker = note.getElementsByTagName("sup")[0]
+        if marker.parentNode.tagName == "a":
+            continue
+        anchor = f"ref-{key}"
+        node.setAttribute("id", anchor)
+        result.register_symbol(Symbol(anchor, document.id, anchor))
+        back = node.ownerDocument.createElementNS(node.namespaceURI, "a")
+        back.setAttribute("href", "symbol:" + anchor)
+        back.setAttribute("role", "doc-backlink")
+        marker.parentNode.replaceChild(back, marker)
+        back.appendChild(marker)
 
 
 def compile_document(doc, raw, render, dpi, report, jobs=1):
@@ -201,6 +248,7 @@ def compile_document(doc, raw, render, dpi, report, jobs=1):
         )
         for node, ref in zip(refs, links, strict=True):
             result.add_reference(node, ref)
+        note_references(document, result, destinations, n)
         report.records.append(dict(
             kind="layout", page=n, source_lines=len(page.lines), blocks=len(blocks), omitted=omitted,
             coverage=[dict(kind=b.kind, lines=b.source.lines, reason=b.role) for b in blocks],

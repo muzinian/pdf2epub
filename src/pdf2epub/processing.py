@@ -5,8 +5,10 @@ from collections import Counter, defaultdict
 from dataclasses import asdict
 
 from .domain import Block, Document, Source
+from .print_layout import (epigraph_lines, list_starts, margin, mark_notes, note_number, paragraph_role,
+                           remove_margins, running_heads, starts_indented)
 from .structured import recover_structure
-from .visual import envelope, height, protect_ink, regions, spaces, title_key
+from .visual import contains_center, envelope, height, protect_ink, regions, spaces, title_key
 
 
 def analyze(raw):
@@ -65,7 +67,7 @@ def analyze(raw):
     )
 
 
-def layout(page, report, titles=(), outline=()):
+def layout(page, report, titles=(), outline=(), omitted=()):
     if page.white and not (page.lines or page.interactive or page.links or page.graphics):
         report.records.append(dict(kind="blank_page", page=page.number, label=page.label, proof="white"))
         return []
@@ -73,7 +75,7 @@ def layout(page, report, titles=(), outline=()):
         reason = "Rotated page" if page.rotation else "No extractable text"
         report.warn(page.number, reason, code="layout.page_image", action="page_image", degraded=True)
         return [Block("image", Source(page.number, page.bounds, tuple(range(len(page.lines)))))]
-    blocks = regions(page, titles, outline)
+    blocks = regions(page, titles, outline, omitted)
     for block in blocks:
         if block.kind == "image" and block.role not in ("code", "columns"):
             report.warn(page.number, "Preserved region", code="layout." + block.role,
@@ -81,27 +83,83 @@ def layout(page, report, titles=(), outline=()):
     return blocks
 
 
-def continuous(page, previous, block):
+def record_label(text):
+    """Recognize parallel identifier rows or dated entries with a shared field name."""
+    identifier = re.match(r"^([A-Z]{2,})(?:-\d+)?[: ]+\d", text)
+    if identifier:
+        return identifier[1]
+    dated = re.match(r"^\w+\s+([^\W\d_]+)[,:]\s+.*\b\d{4}$", text)
+    return dated[1].casefold() if dated else None
+
+
+def link_edges(line, links):
+    """Use word centers so annotation padding cannot claim the next line."""
+    left = line.fragments[0].box if line.fragments else line.box
+    right = line.fragments[-1].box if line.fragments else line.box
+    return tuple({a for a in links if contains_center(a.box, box)} for box in (left, right))
+
+
+def index_entry(line, end_links):
+    return re.search(r"\d+$", line.text) and any(a.target.startswith("#p") for a in end_links)
+
+
+def separate_links(page, last, first):
+    if not page.links:
+        return False
+    start, end = link_edges(last, page.links)
+    following, final = link_edges(first, page.links)
+    if index_entry(last, end) and index_entry(first, final):
+        return True
+    targets = {(a.target, a.position) for a in end | following}
+    if end and following and len(targets) == 1:
+        return False
+    return bool(start & end or following & final)
+
+
+def continuous(page, previous, block, edges=None, starts=()):
     if previous.kind != "paragraph" or block.kind != "paragraph":
         return False
-    first = page.lines[block.source.lines[0]]
-    last = page.lines[previous.source.lines[-1]]
+    i, j = previous.source.lines[-1], block.source.lines[0]
+    last, first = page.lines[i], page.lines[j]
     step = height(first.box)
-    return (first.group == last.group and -0.4 * step < first.box.top - last.box.bottom < 0.9 * step
-            and abs(first.box.left - last.box.left) < step * 2
-            and not re.match(r"^(?:[•◦]|\d+[.)]\s|\([a-z]\)\s)", first.text)
-            and not any(link.box.overlaps(b.source.box)
-                        for b in (previous, block) for link in page.links))
+    gap = first.box.top - last.box.bottom
+    if previous.end_mark or j in starts:
+        return False
+    if block.end_mark and last.text.endswith(",") and 0 < first.box.top-last.box.top < 1.5*step:
+        return True
+    if first.group != last.group or not -0.4 * step < gap < 0.9 * step:
+        return False
+    if previous.role != block.role or block.role == "attribution":
+        return False
+    if block.role == "epigraph":
+        return True
+    if abs(first.box.left - last.box.left) >= step * 2 or note_number(first):
+        return False
+    if starts_indented(first, edges) and first.box.left - last.box.left >= 0.5 * step:
+        return False
+    if re.match(r"^(?:[•◦]|\d+[.)]\s)", first.text):
+        return False
+    label = record_label(first.text)
+    if label and label == record_label(last.text):
+        return False
+    if gap > 0.25 * step and last.text.endswith((".", "!", "?")) and first.text[:1].isupper():
+        return False
+    return not separate_links(page, last, first)
 
 
 def recover(page, blocks, report, *, body_height):
     result = []
+    edges = margin(page, body_height)
+    quotes = epigraph_lines(page, edges)
+    starts = list_starts(page)
     for block in blocks:
         if block.kind == "line":
             large = body_height and height(block.source.box) > 1.25 * body_height
             block.kind = "heading" if large else "paragraph"
-        if result and continuous(page, result[-1], block):
+            block.role = quotes.get(block.source.lines[0], "")
+        if result and continuous(page, result[-1], block, edges, starts):
             prev = result[-1]
+            prev.end_mark = block.end_mark
             prev.text += spaces(prev.text, block.text) + block.text
             prev.source = Source(page.number, envelope((prev.source.box, block.source.box)),
                                  prev.source.lines + block.source.lines)
@@ -113,6 +171,10 @@ def recover(page, blocks, report, *, body_height):
             if block.kind == "image" and block.role in ("code", "columns") and not recovery.records:
                 report.warn(page.number, "Insufficient grid evidence", code="layout." + block.role,
                             bounds=asdict(block.source.box), action="crop", degraded=True)
+    result = mark_notes(page, result, report)
+    for block in result:
+        if block.kind == "paragraph" and not block.role:
+            block.role = paragraph_role(page, block, edges, starts)
     return result
 
 
@@ -157,13 +219,17 @@ def navigation(raw, pages):
 
 def compose(raw, rules, report):
     pages = {}
+    omitted = {}
+    heads = running_heads(raw.pages, rules.body_height)
 
     titles = defaultdict(set)
     for _, number, title in raw.outline:
         titles[number].add(title_key(title))
     outline = set().union(*titles.values())
     for page in raw.pages:
-        blocks = layout(page, report, titles[page.number], outline)
+        page, excluded = remove_margins(page, heads.get(page.number), rules.body_height, report)
+        omitted[page.number] = excluded
+        blocks = layout(page, report, titles[page.number], outline, excluded)
         pages[page.number] = recover(page, blocks, report, body_height=rules.body_height)
         protect_ink(page, pages[page.number])
     doc = Document(
@@ -173,5 +239,6 @@ def compose(raw, rules, report):
         pages,
         navigation(raw, pages),
         {p.number: p.label for p in raw.pages},
+        omitted,
     )
     return doc
