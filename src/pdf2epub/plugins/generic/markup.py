@@ -13,7 +13,7 @@ from ...api import Compilation, LogicalDocument, Reference, Resource, Symbol
 STYLE = b"""
 body{line-height:1.5;margin:5%;font-family:serif}
 img{max-width:100%;height:auto} pre{white-space:pre-wrap}
-p{margin:.45em 0} p.indent{text-indent:1em}
+p{margin:.45em 0} p.indent:before{content:"";display:inline-block;width:1em}
 .sans{font-family:sans-serif}
 .serif{font-family:serif}
 .mono{font-family:monospace}
@@ -25,8 +25,10 @@ p{margin:.45em 0} p.indent{text-indent:1em}
 .math,.operator,math{font-family:"STIX Two Math","Cambria Math","STIXGeneral",serif}
 .overline{text-decoration:overline}
 .end-mark{float:right;margin-left:.5em;font-style:normal;font-family:serif}
-p.hanging{margin-left:2em;text-indent:-1.5em}
-.marker{display:inline-block;min-width:1.25em;text-indent:0}
+p.item,p.hanging{position:relative;padding-left:3.5em;text-indent:0}
+.marker{position:absolute;left:0;top:0;width:3em;text-align:right;text-indent:0}
+math,.math,.operator{text-indent:0;white-space:normal}
+math{font-style:normal}
 blockquote{margin:1em 6%}
 blockquote.epigraph{text-align:right;margin:1em 6% 0}
 p.attribution{text-align:right;margin:.15em 6% 1em}

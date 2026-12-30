@@ -4,13 +4,15 @@ from collections import defaultdict
 from dataclasses import asdict, replace
 import re
 
-from .visual import contains_center, height, printed_label, script, visual_rows
+from .visual import contains_center, envelope, height, printed_label, script, spaces, visual_rows
 
 
-def rule(box, page, scale):
+def rule(box, page, scale, *, above_note=False):
     width = box.right - box.left
     return (0 < height(box) <= 0.6 * scale and width >= 12 * height(box)
-            and not any(a.box.overlaps(box) for a in page.links))
+            and not any(a.box.overlaps(box) and
+                        (not above_note or a.box.top < box.bottom - .12 * height(box))
+                        for a in page.links))
 
 
 def header_candidate(page, body):
@@ -99,6 +101,18 @@ def note_link(page, line):
         return matches[0]
 
 
+def note_continuation(page, note, line):
+    last = page.lines[note.source.lines[-1]]
+    size = height(last.box)
+    # A raised label can indent just the first line of a footnote.
+    inset = 1.5 if note_number(last) else 1
+    return (not note_number(line) and not last.text.endswith((".", "!", "?"))
+            and .8 * size <= height(line.box) <= 1.1 * size
+            and -.25 * size <= line.box.top - last.box.bottom <= .35 * size
+            and -size < last.box.left - line.box.left < inset * size
+            and last.box.right - last.box.left > page.bounds.right * .55)
+
+
 def mark_notes(page, blocks, report):
     result = []
     for block in blocks:
@@ -112,10 +126,16 @@ def mark_notes(page, blocks, report):
                 if result and result[-1].kind == "image" and not result[-1].source.lines:
                     bar = result[-1].source.box
                     size = height(line.box)
-                    if (rule(bar, page, size) and bar.left <= line.box.left <= bar.right
+                    if (rule(bar, page, size, above_note=True) and bar.left <= line.box.left <= bar.right
                             and 0 <= line.box.top - bar.bottom < size):
                         result.pop()
                         report.records.append(dict(kind="note_rule", page=page.number, rule=asdict(bar)))
+            elif result and result[-1].kind == "footnote" and note_continuation(page, result[-1], line):
+                note = result[-1]
+                note.text += spaces(note.text, block.text) + block.text
+                note.source = replace(note.source, lines=note.source.lines + block.source.lines,
+                                      box=envelope((note.source.box, block.source.box)))
+                continue
         result.append(block)
     return result
 
@@ -193,7 +213,7 @@ def list_starts(page):
         if re.search(r"\s\((?:[a-zA-Z]|\d+|[ivxlcdmIVXLCDM]+)\)\s", line.text[match.end():]):
             continue
         prior = page.lines[i-1] if i else None
-        if prior and re.search(r"\b(and|or|see|by|from|in|of|to|as|parts?|cases?|steps?)\s*$",
+        if prior and re.search(r"\b(and|or|see|by|from|in|of|to|as|parts?|cases?|steps?|conditions?|clauses?|items?|equations?|statements?)\s*$",
                                prior.text, re.I) and prior.group == line.group:
             continue
         candidates.append((i, value))
