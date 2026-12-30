@@ -242,3 +242,13 @@ class RecoveryTests(unittest.TestCase):
         self.assertIn("Before","".join(body.itertext()))
         self.assertIn("after","".join(body.itertext()))
         self.assertIsNotNone(body.find(".//{*}p/{*}img"))
+
+    def test_only_independent_math_gets_display_layout(self):
+        standalone = line(piece("m",20),piece("=",30),piece("n.",40))
+        prose = line(replace(piece("Compare",20,60,width=40),styles=()),piece("a=b+c+d+e",65,60,width=60))
+        body, _, _ = build(page([standalone,prose]))
+        first, second = body.findall(".//{*}math")
+        self.assertEqual(first.get("display"),"block")
+        self.assertEqual("".join(first.itertext()),"m=n.")
+        self.assertEqual(second.get("display"),"inline")
+        self.assertIsNotNone(body.find('.//{*}span[@class="expression"]/{*}math'))

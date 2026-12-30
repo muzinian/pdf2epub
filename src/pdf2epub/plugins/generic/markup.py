@@ -29,6 +29,11 @@ p.item,p.hanging{position:relative;padding-left:3.5em;text-indent:0}
 .marker{position:absolute;left:0;top:0;width:3em;text-align:right;text-indent:0}
 math,.math,.operator{text-indent:0;white-space:normal}
 math{font-style:normal}
+.math-italic{font-style:italic}
+.expression,.equation{max-width:100%;overflow-x:auto;text-indent:0}
+.expression{display:inline-block;vertical-align:middle;line-height:1.3}
+.equation{display:block;margin:.6em auto}
+.equation math{width:max-content;margin:auto}
 img.inline-formula{vertical-align:middle;width:auto}
 blockquote{margin:1em 6%}
 blockquote.epigraph{text-align:right;margin:1em 6% 0}
@@ -240,6 +245,36 @@ def note_references(document, result, destinations, page):
         back.appendChild(marker)
 
 
+def layout_math(document):
+    """Contain wide expressions without splitting script or operator groups."""
+    for node in document.root.getElementsByTagName("math"):
+        parent = node.parentNode
+        doc = node.ownerDocument
+        trailing = node.nextSibling
+        tail = trailing
+        while tail and tail.nodeName in ("span", "em") and len(tail.childNodes) == 1:
+            tail = tail.firstChild
+        standalone = (parent.nodeName == "p" and not parent.hasAttribute("class")
+                      and parent.parentNode.nodeName == "body" and node is parent.firstChild
+                      and (not trailing or (trailing is parent.lastChild
+                           and tail.nodeType == tail.TEXT_NODE
+                           and tail.data.strip() in (".", ",", ";"))))
+        if standalone:
+            node.setAttribute("display", "block")
+            if trailing:
+                punctuation = doc.createElementNS(node.namespaceURI, "mo")
+                parent.removeChild(trailing)
+                punctuation.appendChild(doc.createTextNode(tail.data.strip()))
+                node.firstChild.appendChild(punctuation)
+                node.setAttribute("alttext", node.getAttribute("alttext")+tail.data.strip())
+        elif len(node.getAttribute("alttext")) < 7 and len(node.firstChild.childNodes) < 5:
+            continue
+        wrapper = doc.createElementNS(parent.namespaceURI, "span")
+        wrapper.setAttribute("class", "equation" if standalone else "expression")
+        parent.replaceChild(wrapper,node)
+        wrapper.appendChild(node)
+
+
 def compile_document(doc, raw, render, dpi, report, jobs=1):
     result = Compilation(
         doc.title, "urn:sha256:" + raw.digest, doc.language, (doc.author,) if doc.author else ()
@@ -272,6 +307,7 @@ def compile_document(doc, raw, render, dpi, report, jobs=1):
         document = result.add_document(
             LogicalDocument.from_body(key, "".join(body), doc.title, doc.language)
         )
+        layout_math(document)
         result.register_symbol(Symbol(key, key, key))
         refs = (
             a for a in document.root.getElementsByTagName("a") if a.getAttribute("href") == "ref:"

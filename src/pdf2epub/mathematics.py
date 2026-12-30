@@ -146,6 +146,8 @@ def atom(part):
             variant = ' mathvariant="bold"'
         elif part.style.family == "sans":
             variant = ' mathvariant="sans-serif" class="sans"'
+        elif len(value) > 1 and part.style.family == "math" and part.style.italic:
+            variant = ' mathvariant="italic" class="math-italic"'
         elif value in FUNCTIONS or (part.style.family == "serif" and not part.style.italic):
             variant = ' mathvariant="normal"'
     if value in ("⋄", "⋆"):
@@ -281,6 +283,9 @@ def render_inline(words, body="serif", allow_math=True):
     result, pending = [], []
     def mathematical(index):
         t = items[index]
+        if t.value == "–":
+            return (0 < index < len(items)-1 and items[index-1].value in ("(", "⟼", "↦")
+                    and items[index+1].value in ("×", "◦", "∘", ","))
         if t.value in FUNCTIONS:
             return (index + 1 < len(items) and bool(items[index+1].special)
                     and index > 0 and (items[index-1].value in ("=", "+", "−", "(")
