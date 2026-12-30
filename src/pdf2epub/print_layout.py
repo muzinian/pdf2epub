@@ -260,11 +260,47 @@ def epigraph_lines(page, edges):
     return roles
 
 
+ROMAN = [tens+ones for tens in ("", "x", "xx", "xxx", "xl", "l", "lx", "lxx", "lxxx", "xc")
+         for ones in ("", "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix")]
+
+
+def consecutive(x, y):
+    return (
+        (x.lower() in ROMAN and y.lower() in ROMAN and ROMAN.index(y.lower()) == ROMAN.index(x.lower())+1)
+        or (len(x) == len(y) == 1 and ord(y) == ord(x)+1)
+        or (x.isdecimal() and y.isdecimal() and max(len(x), len(y)) < 8 and int(y) == int(x)+1)
+    )
+
+
+def join_page_lists(left, previous, right, following):
+    """Recover a stranded marker only across adjacent body paragraphs."""
+    a = next((b for b in reversed(previous) if b.kind != "footnote"), None)
+    b = next((b for b in following if b.kind != "footnote"), None)
+    if (not a or not b or right.number != left.number + 1
+            or not any(k.role in ("item", "hanging") for k in (a, b))):
+        return
+    markers, columns, heights = [], [], []
+    for sheet, block in ((left, a), (right, b)):
+        if (block.kind != "paragraph" or not block.source.lines
+                or block.role not in ("", "indent", "item", "hanging")):
+            return
+        line = sheet.lines[block.source.lines[0]]
+        marker = re.match(r"^\(([a-zA-Z]|\d+|[ivxlcdmIVXLCDM]+)\)\s+", line.text)
+        if (not marker or len(line.fragments) < 2
+                or line.fragments[0].text != marker[0].strip()):
+            return
+        heights.append(height(line.box))
+        markers.append(marker[1])
+        columns.append(line.fragments[1].box.left)
+    if consecutive(*markers) and abs(columns[0]-columns[1]) < .35*min(heights):
+        for block in (a, b):
+            if block.role in ("", "indent"):
+                block.role = "item"
+
+
 def list_starts(page):
     """An actual series of line-initial markers supports a list. References stay inline."""
     starts = set()
-    roman = [tens+ones for tens in ("", "x", "xx", "xxx", "xl", "l", "lx", "lxx", "lxxx", "xc")
-             for ones in ("", "i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix")]
     candidates = []
     for i, line in enumerate(page.lines):
         match = re.match(r"^\(([a-zA-Z]|\d+|[ivxlcdmIVXLCDM]+)\)\s+\S", line.text)
@@ -278,18 +314,13 @@ def list_starts(page):
                                prior.text, re.I) and prior.group == line.group:
             continue
         candidates.append((i, value))
-        if (len(value) == 1 and value.lower() not in roman) or value.isdecimal():
+        if (len(value) == 1 and value.lower() not in ROMAN) or value.isdecimal():
             if (not prior or prior.group != line.group or prior.text.endswith((".", ";", ":"))
                     or (i+1 < len(page.lines) and page.lines[i+1].box.left-line.box.left >= .7*height(line.box))):
                 starts.add(i)
     for (a, x), (b, y) in zip(candidates, candidates[1:]):
         first, second = page.lines[a], page.lines[b]
-        sequence = (
-            (x.lower() in roman and y.lower() in roman and roman.index(y.lower()) == roman.index(x.lower())+1)
-            or (len(x) == len(y) == 1 and ord(y) == ord(x)+1)
-            or (x.isdecimal() and y.isdecimal() and max(len(x), len(y)) < 8 and int(y) == int(x)+1)
-        )
-        if not sequence or b-a > 12 or abs(first.box.left-second.box.left) >= height(first.box):
+        if not consecutive(x, y) or b-a > 12 or abs(first.box.left-second.box.left) >= height(first.box):
             continue
         prior = page.lines[b-1]
         hanging = a+1 < b and page.lines[a+1].box.left-first.box.left >= .7*height(first.box)

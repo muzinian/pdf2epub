@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from dataclasses import asdict
 
 from .domain import Block, Document, Source
-from .print_layout import (epigraph_lines, list_starts, margin, mark_notes, note_number, note_rules, paragraph_role,
+from .print_layout import (epigraph_lines, join_page_lists, list_starts, margin, mark_notes, note_number, note_rules, paragraph_role,
                            remove_margins, running_heads, starts_indented)
 from .structured import recover_structure
 from .visual import contains_center, envelope, height, protect_ink, regions, spaces, title_key
@@ -246,6 +246,8 @@ def compose(raw, rules, report):
                          len(groups))
             groups.insert(after, Block("image", figure, role="diagram"))
         protect_ink(page, pages[page.number])
+    for left, right in zip(raw.pages, raw.pages[1:]):
+        join_page_lists(left, pages[left.number], right, pages[right.number])
     doc = Document(
         raw.title,
         raw.author,

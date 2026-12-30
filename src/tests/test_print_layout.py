@@ -115,3 +115,30 @@ class PrintLayoutTests(unittest.TestCase):
         with TemporaryDirectory() as folder, patch("subprocess.run", side_effect=FileNotFoundError):
             self.assertIs(with_typography(raw, Path("sample.pdf"), Path(folder), report), raw)
         self.assertEqual(report.findings[0]["code"], "style.unavailable")
+
+
+class ListBoundaryTests(unittest.TestCase):
+    def test_consecutive_markers_across_notes_require_matching_columns(self):
+        from pdf2epub.domain import Block, Source
+        from pdf2epub.print_layout import join_page_lists
+        from test_reconstruction import line as row, piece
+
+        def paragraph(sheet, i, role=""):
+            return Block("paragraph", Source(sheet.number, sheet.lines[i].box, (i,)),
+                         sheet.lines[i].text, role=role)
+
+        first = page([row(piece("(iv)", 20), piece("one", 37))])
+        for mark, x, expected in (("(v)", 37, True), ("(v)", 60, False), ("(vi)", 37, False)):
+            second = page([row(piece(mark, 22), piece("two", x))], 2)
+            before = paragraph(first, 0, "indent")
+            after = paragraph(second, 0, "item")
+            note = Block("footnote", before.source)
+            join_page_lists(first, [before, note], second, [after])
+            self.assertEqual(before.role == "item", expected)
+            self.assertEqual(note.kind, "footnote")
+
+        second = page([row(piece("(v)", 22), piece("two", 37))], 2)
+        after = paragraph(second, 0, "item")
+        before = paragraph(first, 0)
+        join_page_lists(first, [before], second, [Block("heading", after.source), after])
+        self.assertEqual(before.role, "")
