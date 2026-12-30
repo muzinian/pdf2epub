@@ -96,6 +96,22 @@ class RecoveryTests(unittest.TestCase):
         self.assertLess(crop["bounds"]["right"]-crop["bounds"]["left"],10)
         self.assertIn("Example", "".join(body.itertext()))
 
+    def test_labels_stay_in_side_figure_and_prose_reflows(self):
+        lines = [row(40,"This paragraph fills several lines"),
+                 row(52,"and continues beside a drawing"),
+                 row(64,"until the sentence ends here."),row(76,"New paragraph.",left=20)]
+        lines[1] = line(*lines[1].fragments, piece("A",213,52))
+        lines.extend([line(piece("B",254,43)),line(piece("F",234,65))])
+        graphic = Rect(220,44,255,69)
+        original = page(lines,graphics=(graphic,))
+        fixed = reconstruct_page(original,10,ConversionReport())
+        body, _, _ = build(fixed)
+        self.assertEqual([n.tag.split("}")[-1] for n in body],["span","p","figure","p"])
+        self.assertEqual("".join(body[1].itertext())," ".join(l.text for l in original.lines[:3]).replace("drawing A","drawing"))
+        self.assertLess(fixed.side_figures[0].box.left,213)
+        linked = replace(original,links=(Link(graphic,"#p1"),))
+        self.assertEqual(reconstruct_page(linked,10,ConversionReport()),linked)
+
     def test_first_note_line_may_be_indented_but_a_new_note_is_not_a_continuation(self):
         ref = line(piece("See", 20, 60, width=25), piece("3", 48, 60, 4))
         first = line(piece("3", 32, 400, 4), piece("Explanation", 39, 400, width=235))

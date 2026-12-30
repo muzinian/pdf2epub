@@ -135,6 +135,9 @@ def continuous(page, previous, block, edges=None, starts=()):
         return True
     if abs(first.box.left - last.box.left) >= step * 2 or note_number(first):
         return False
+    if (page.side_figures and last.text.endswith((".", "!", "?"))
+            and .55 * step < first.box.left - last.box.left < 1.5 * step):
+        return False
     if starts_indented(first, edges) and first.box.left - last.box.left >= 0.5 * step:
         return False
     if re.match(r"^(?:[•◦]|\d+[.)]\s)", first.text):
@@ -231,6 +234,11 @@ def compose(raw, rules, report):
         omitted[page.number] = excluded
         blocks = layout(page, report, titles[page.number], outline, excluded)
         pages[page.number] = recover(page, blocks, report, body_height=rules.body_height)
+        for figure in page.side_figures:
+            groups = pages[page.number]
+            after = next((i for i, b in enumerate(groups) if b.source.box.top >= figure.box.bottom),
+                         len(groups))
+            groups.insert(after, Block("image", figure, role="diagram"))
         protect_ink(page, pages[page.number])
     doc = Document(
         raw.title,

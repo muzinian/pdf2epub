@@ -108,6 +108,7 @@ class Page:
     interactive: bool = False
     white: bool | None = None
     strokes: tuple[Rect, ...] = ()
+    side_figures: tuple["Source", ...] = ()
 
 
 @dataclass(frozen=True)

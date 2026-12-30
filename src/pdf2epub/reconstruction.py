@@ -4,7 +4,7 @@ from dataclasses import replace
 from itertools import chain
 import re
 
-from .domain import Rect
+from .domain import Rect, Source
 from .visual import envelope, height, risk, script, visual_rows
 
 
@@ -16,6 +16,56 @@ def rebuild(line, words):
 def within(box, area):
     return (area.left <= box.left and box.right <= area.right
             and area.top <= box.top and box.bottom <= area.bottom)
+
+
+def side_figure(page, rect, scale):
+    """Require a compact diagram, separate labels and a sustained prose column."""
+    width = page.bounds.right
+    if not (rect.left > .55 * width and 1.5 * scale < height(rect) < .3 * page.bounds.bottom
+            and 1.5 * scale < rect.right - rect.left < .4 * width):
+        return
+    band = Rect(rect.left - scale, rect.top - scale, rect.right + scale, rect.bottom + scale)
+    labels, ids, body = [], [], {}
+    for i, line in enumerate(page.lines):
+        if not (rect.top - .5*scale < (line.box.top+line.box.bottom)/2 < rect.bottom + .5*scale):
+            continue
+        if line.mono or not line.fragments or line.terminal or line.math_crop:
+            return
+        left = tuple(w for w in line.fragments if w.box.right < band.left)
+        right = line.fragments[len(left):]
+        if line.fragments[:len(left)] != left or any(
+                not within(w.box, band) or len(w.text) > 4 for w in right):
+            return
+        labels.extend(right)
+        if left:
+            if len(left) < 4 or left[-1].box.right-left[0].box.left < .4*width:
+                return
+            body[i] = rebuild(line, left)
+        else:
+            ids.append(i)
+    if len(ids) < 2 or len(body) < 3 or len(labels) < 3:
+        return
+    ordered = sorted(body.values(), key=lambda l: l.box.top)
+    if any(not .5*scale < b.box.top-a.box.top < 1.6*scale for a,b in zip(ordered, ordered[1:])):
+        return
+    box = envelope([rect, *(w.box for w in labels)])
+    if box.left - max(l.box.right for l in body.values()) < .5 * scale:
+        return
+    crop = Rect(box.left-1, box.top-1, box.right+1, box.bottom+1)
+    if (not within(crop, page.bounds) or any(a.box.overlaps(crop) for a in page.links)
+            or any(r != rect and r.overlaps(crop) for r in page.graphics)
+            or any(l.box.overlaps(crop) for i,l in enumerate(page.lines)
+                   if i not in ids and i not in body)):
+        return
+    lines = list(page.lines)
+    for i, line in body.items():
+        lines[i] = line
+    # Keep labels in the crop only, including any appended to a prose line.
+    moved = [w for i in body for w in page.lines[i].fragments[len(body[i].fragments):]]
+    lines[ids[0]] = rebuild(lines[ids[0]], (*lines[ids[0]].fragments, *moved))
+    source = Source(page.number, crop, tuple(ids))
+    return replace(page, lines=tuple(lines), graphics=tuple(b for b in page.graphics if b != rect),
+                   side_figures=page.side_figures+(source,))
 
 
 def overlay(first, second, scale):
@@ -97,8 +147,17 @@ def reassemble(page, ids):
 def reconstruct_page(page, scale, report):
     if not scale or page.rotation:
         return page
+    for rect in page.graphics:
+        separated = side_figure(page, rect, scale)
+        if separated:
+            page = separated
+            report.records.append(dict(kind="side_figure", page=page.number,
+                                       lines=page.side_figures[-1].lines, bounds=vars(page.side_figures[-1].box)))
+    labels = {i for src in page.side_figures for i in src.lines}
     lines = list(page.lines)
     for ids in visual_rows(page.lines):
+        if labels.intersection(ids):
+            continue
         result = reassemble(page, ids)
         if not result:
             continue

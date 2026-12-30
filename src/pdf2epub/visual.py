@@ -245,7 +245,11 @@ def wrapped_entry(previous, block, outline):
 
 
 def regions(page, titles, outline, omitted=()):
-    rows = [ids for ids in visual_rows(page.lines) if len(ids) != 1 or ids[0] not in omitted]
+    hidden = set(omitted)
+    for figure in page.side_figures:
+        hidden.update(figure.lines)
+    rows = [tuple(i for i in ids if i not in hidden) for ids in visual_rows(page.lines)]
+    rows = [ids for ids in rows if ids]
     contents = contents_rows(page, rows, outline)
     blocks = []
     previous = None
@@ -280,7 +284,7 @@ def protect_ink(page, blocks):
     bounds = page.bounds
     for block in blocks:
         source = block.source
-        if block.kind != "image" or not source.lines or source.box == bounds:
+        if block.kind != "image" or block.role == "diagram" or not source.lines or source.box == bounds:
             continue
         box = source.box
         left, right = max(0, box.left - 1), min(bounds.right, box.right + 1)
