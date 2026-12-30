@@ -70,3 +70,10 @@ def compile(context):
     result.records.extend(report.records)
     result.diagnostics.extend(report.findings)
     return result
+
+
+def validation_passes():
+    from ...api import ValidationPass
+    from .render_check import check_layout
+
+    return (ValidationPass("render-layout", check_layout),)
