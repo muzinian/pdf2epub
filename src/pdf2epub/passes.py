@@ -3,8 +3,9 @@
 import os
 import re
 import subprocess
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
+from unicodedata import normalize
 
 from .api import CheckResult, CheckStatus, Diagnostic, ValidationPass
 from .tools import CALIBRE
@@ -55,28 +56,69 @@ def text(ctx):
             yield Diagnostic("text.glyph", "Review private glyphs in " + name)
 
 
+def physical_text(body):
+    """Track page breaks even inside a continued paragraph, including element tails."""
+    pages = defaultdict(list)
+    current = None
+
+    def visit(node):
+        nonlocal current
+        prior = current
+        note_page = node.get("data-source-page")
+        if note_page:
+            current = int(note_page)
+        if re.fullmatch("p[0-9]+", node.get("id", "")):
+            current = int(node.get("id")[1:])
+        if node.text and current:
+            pages[current].append(node.text)
+        for child in node:
+            visit(child)
+            if child.tail and current:
+                pages[current].append(child.tail)
+        if note_page:
+            current = prior
+
+    visit(body)
+    return pages
+
+
 def source(ctx):
     docs, spine, _ = ctx.inspection
 
     def words(text):
-        return Counter(re.findall(r"\w+", text.casefold()))
+        return Counter(re.findall(r"\w+", normalize("NFKC", text).casefold()))
 
+    folios = defaultdict(Counter)
+    omitted = set()
+    for row in ctx.records:
+        if row.get("kind") in ("running_head", "printed_footer"):
+            omitted.add((row["page"], row["line"]))
+        if row.get("kind") == "contents":
+            folios[row["page"]].update(words(row["printed_label"]))
+
+    reflow = any(r.get("kind") == "page_owner" for r in ctx.records)
     for name in spine:
-        pages = [
-            int(el.get("id")[1:])
-            for el in docs[name].iter()
-            if re.fullmatch("p[0-9]+", el.get("id", ""))
-        ]
-        if any(n > len(ctx.raw_document.pages) for n in pages):
-            raise ValueError("Original page number outside PDF")
-        lines = [line.text for n in pages for line in ctx.raw_document.pages[n - 1].lines]
-        expected = words(" ".join(lines))
-        missing = expected - words(" ".join(docs[name].itertext()))
-        if missing.total() > expected.total() * 0.25:
-            yield Diagnostic(
-                "source.unmatched", f"{name}: review {missing.total()} unmatched source words (may be images)",
-                page=pages[0] if pages else None, details={"pages": pages, "missing": missing.total()},
-            )
+        if reflow:
+            groups = [([n], parts) for n, parts in physical_text(docs[name].find("{*}body")).items()]
+        else:
+            pages = [int(el.get("id")[1:]) for el in docs[name].iter()
+                     if re.fullmatch("p[0-9]+", el.get("id", ""))]
+            groups = [(pages, docs[name].itertext())]
+        for pages, parts in groups:
+            if any(not 1 <= n <= len(ctx.raw_document.pages) for n in pages):
+                raise ValueError("Original page number outside PDF")
+            lines = [line.text for n in pages for i, line in enumerate(ctx.raw_document.pages[n-1].lines)
+                     if (n, i) not in omitted]
+            expected = words(" ".join(lines))
+            for n in pages:
+                expected -= folios[n]
+            missing = expected - words(" ".join(parts))
+            if missing.total() > expected.total() * 0.25:
+                yield Diagnostic(
+                    "source.unmatched",
+                    f"{name} pages {pages}: review {missing.total()} unmatched source words (may be images)",
+                    page=pages[0] if pages else None, details={"pages": pages, "missing": missing.total()},
+                )
 
 
 def layout(ctx):

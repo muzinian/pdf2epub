@@ -1,6 +1,7 @@
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from xml.etree import ElementTree as ET
 
 from pdf2epub import passes
 from pdf2epub.api import CheckContext, CheckResult, Diagnostic, ValidationPass
@@ -11,6 +12,17 @@ from pdf2epub.pipeline import outcome
 class PassTests(unittest.TestCase):
     def setUp(self):
         self.report = ConversionReport()
+
+    def test_source_discounts_only_the_confirmed_occurrence_of_a_folio(self):
+        doc = ET.fromstring('<html><body><span id="p1"/><p>7 Topic</p></body></html>')
+        page = SimpleNamespace(lines=[SimpleNamespace(text="7 Topic 7")])
+        ctx = CheckContext(epub=Path("book.epub"), inspection=({"page": doc}, ["page"], []),
+                           raw_document=SimpleNamespace(pages=[page]),
+                           records=(dict(kind="contents", page=1, printed_label="7"),))
+        self.assertEqual(list(passes.source(ctx)), [])
+        doc.find(".//p").text = "Topic"
+        issue, = passes.source(ctx)
+        self.assertEqual(issue.details["missing"], 1)
 
     def evaluate(self, result, *, building=True):
         check = ValidationPass("demo", lambda ctx: result, mandatory=True)

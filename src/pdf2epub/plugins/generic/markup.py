@@ -6,7 +6,7 @@ from html import escape
 from ...mathematics import render_inline
 from ...typography import body_family
 from .binding import bind
-from .continuations import connect
+from .continuations import connect, repair_wraps, vocabulary
 from .destinations import Destinations
 from ...api import Compilation, LogicalDocument, Reference, Resource, Symbol
 
@@ -222,6 +222,7 @@ def compile_document(doc, raw, render, dpi, report, jobs=1):
     result.navigation.append(
         LogicalDocument.from_body("nav", toc(doc.outline, destinations), doc.title, doc.language)
     )
+    lexicon = vocabulary(raw)
     images = render_images(doc, raw, result, render, dpi, jobs, report)
     for page in raw.pages:
         n = page.number
@@ -235,6 +236,7 @@ def compile_document(doc, raw, render, dpi, report, jobs=1):
         blocks = [b for parent in doc.pages[n] for b in parent.leaves()]
         omitted = doc.omitted_lines.get(n, ())
         check_coverage(page, blocks, omitted)
+        page = repair_wraps(page, blocks, lexicon, report)
         runs = bind(page, blocks, report, destinations)
         for i, b in enumerate(blocks):
             attrs = destinations.attributes(result, n, i)
@@ -253,5 +255,5 @@ def compile_document(doc, raw, render, dpi, report, jobs=1):
             kind="layout", page=n, source_lines=len(page.lines), blocks=len(blocks), omitted=omitted,
             coverage=[dict(kind=b.kind, lines=b.source.lines, reason=b.role) for b in blocks],
         ))
-    connect(result, raw, doc, report)
+    connect(result, raw, doc, report, lexicon)
     return result

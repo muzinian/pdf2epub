@@ -1,17 +1,21 @@
 """Synthetic font, source and annotation evidence. No production book fixtures."""
 
 from dataclasses import replace
+from pathlib import Path
 from unittest import TestCase
 from xml.etree import ElementTree as ET
 
 from pdf2epub.api import CheckContext, GlyphStyle, Token, mathml, render_inline
 from pdf2epub.domain import Block, ConversionReport, Line, Link, Page, RawDocument, Rect, Source, TextFragment
+from pdf2epub.passes import source
 from pdf2epub.plugins.generic.binding import bind
+from pdf2epub.plugins.generic.continuations import discretionary, vocabulary
 from pdf2epub.plugins.generic.markup import block_markup
 from pdf2epub.strokes import apply_strokes
 from pdf2epub.typography import italic_fragments
 from pdf2epub.visual import regions, script
 from test_paragraphs import paragraphs, row
+from test_page_flow import build, page
 
 
 def single(text, x=5, y=50, w=10, h=10):
@@ -92,6 +96,29 @@ class FlowTests(TestCase):
         wrapped, _ = paragraphs([row(10, "Refer to parts"), row(22, "(i) and (ii) below.")])
         self.assertEqual(len(wrapped), 1)
 
+    def test_mid_sentence_continuation_keeps_anchor_and_distinct_chapters(self):
+        files = build((page(1,"A paragraph continues",180),page(2,"on another page."),
+                       page(3,"Chapter",10)), ((1,3,"Chapter"),))
+        self.assertIn(b'continues <span', files['p1.xhtml'])
+        self.assertIn(b'</span>on another page.', files['p1.xhtml'])
+        self.assertIn(b'p1.xhtml#p2', files['nav.xhtml'])
+        self.assertIn('p3.xhtml', files)
+
+    def test_only_independently_attested_wrap_is_repaired(self):
+        raw = RawDocument("", "", (page(1,"regular regular regu-"), page(2,"lar words")), ())
+        words = vocabulary(raw)
+        self.assertTrue(discretionary("regu-", "lar", words))
+        self.assertFalse(discretionary("eco-", "friendly", words))
+
+    def test_per_page_check_is_not_diluted_by_long_chapter(self):
+        root = ET.fromstring('<html><body><span id="p1"/><p>one two three four'
+                             '<span id="p2"/>five</p></body></html>')
+        raw = RawDocument("", "", (page(1,"one two three four"), page(2,"five six")), ())
+        ctx = CheckContext(epub=Path("a.epub"), inspection=({"a": root},["a"],[]),
+                           raw_document=raw, records=({"kind":"page_owner"},))
+        issue, = source(ctx)
+        self.assertEqual(issue.page, 2)
+
     def test_end_symbol_is_not_a_second_column(self):
         a = single("Done.", w=90)
         b = single("△", x=170)
@@ -139,6 +166,12 @@ class FlowTests(TestCase):
         self.assertEqual(position_block([block],10,33),0)
         self.assertIsNone(position_block([block,other],10,33))
         self.assertIsNone(position_block([block],0,33))
+
+    def test_note_after_a_continued_paragraph_keeps_source_page(self):
+        from pdf2epub.passes import physical_text
+        body = ET.fromstring('<body><span id="p1"/><p>Start <span id="p2"/>end</p>'
+                             '<aside data-source-page="1">Note</aside><p>Next</p></body>')
+        self.assertEqual(physical_text(body), {1:["Start ","Note"],2:["end","Next"]})
 
     def test_small_double_struck_subscript_remains_a_subscript(self):
         word = TextFragment("R", Rect(12,55,18,60), 1, size=7, styles=(GlyphStyle("MSBM7",7,"ams"),))
