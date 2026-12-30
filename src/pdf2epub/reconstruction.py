@@ -4,6 +4,7 @@ from dataclasses import replace
 from itertools import chain
 import re
 
+from .arrow_rows import recover_arrows
 from .domain import Rect, Source
 from .strokes import terminal_box
 from .visual import envelope, height, risk, script, visual_rows
@@ -215,6 +216,7 @@ def reconstruct_page(page, scale, report):
             report.records.append(dict(kind="side_figure", page=page.number,
                                        lines=page.side_figures[-1].lines, bounds=vars(page.side_figures[-1].box)))
     labels = {i for src in page.side_figures for i in src.lines}
+    page = recover_arrows(page, scale, labels, report)
     graphics = []
     for rect in page.graphics:
         grown = diagram_bounds(page, rect, scale, labels)
@@ -224,7 +226,7 @@ def reconstruct_page(page, scale, report):
     page = replace(page, graphics=tuple(graphics))
     lines = list(page.lines)
     for ids in visual_rows(page.lines):
-        if labels.intersection(ids):
+        if labels.intersection(ids) or any(l.absorbed_by in ids for l in page.lines):
             continue
         result = reassemble(page, ids)
         if not result:

@@ -33,6 +33,7 @@ class Token:
     box: Rect | None = None
     gap_em: float = 0
     fraction: tuple[str, str] | None = None
+    above: str = ""
 
     @property
     def special(self):
@@ -75,6 +76,9 @@ def fragments(words):
             continue
         distance = measured_gap(previous, piece)
         previous = piece
+        if piece.above:
+            yield Token(text, gap, box=piece.box, above=piece.above)
+            continue
         if piece.fraction:
             yield Token("⁄".join(piece.fraction), gap, box=piece.box, fraction=piece.fraction)
             continue
@@ -120,12 +124,17 @@ def tokens(words):
 
 
 def mark_text(part):
+    if part.above:
+        return f"[{part.above}]"
     if not part.accent:
         return ""
     return "̅" if part.accent is True else part.accent
 
 
 def atom(part):
+    if part.above:
+        return (f'<mover accent="false"><mo stretchy="false">{escape(part.value)}</mo>'
+                f'<mi>{escape(part.above)}</mi></mover>')
     if part.fraction:
         top, bottom = part.fraction
         return f"<mfrac><mn>{escape(top)}</mn><mn>{escape(bottom)}</mn></mfrac>"
@@ -224,7 +233,7 @@ def formula(items):
     if not any(t.special for t in items[start:end]):
         return
     expr = items[start:end]
-    if not (any(t.accent or t.fraction for t in expr) or
+    if not (any(t.above or t.accent or t.fraction for t in expr) or
             (len(expr) > 1 and any(t.value in OPERATORS + "=+−" or t.script for t in expr))):
         return
     if any(sum(t.value == a for t in expr) != sum(t.value == b for t in expr)
@@ -245,11 +254,11 @@ def plain(items, body):
             family = "operator"
         elif family == "ams" or t.value in OPERATORS + PRIMES:
             family = "math"
-        return family, bool(s and s.bold), bool(s and s.italic and t.value not in OPERATORS + PRIMES), t.script, t.accent
+        return family, bool(s and s.bold), bool(s and s.italic and t.value not in OPERATORS + PRIMES), t.script, t.accent, t.above
 
-    for (family, bold, italic, script, accent), group in groupby(items, attributes):
+    for (family, bold, italic, script, accent, above), group in groupby(items, attributes):
         first = next(group)
-        suffix = mark_text(first) if isinstance(accent, str) else ""
+        suffix = mark_text(first) if isinstance(accent, str) or above else ""
         content = escape(first.value + suffix + "".join(t.gap+t.value+suffix for t in group))
         if italic:
             content = f"<em>{content}</em>"

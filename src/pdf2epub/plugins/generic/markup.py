@@ -74,14 +74,16 @@ def inline(run, links, page, family="serif", allow_math=True, images=None):
     crop = run.words[0][1].inline_crop if run.words else None
     if crop:
         src = images[Source(page, crop)]
+        word = run.words[0][1]
+        size = min(2.2, (crop.bottom-crop.top)/word.size) if word.size else 1
         return (run.prefix + f'<img class="inline-formula" src="{src}" '
-                f'alt="{escape(run.text)}" style="height:1em"/>')
+                f'alt="{escape(run.text)}" style="height:{size:g}em"/>')
     text = escape(run.text)
     if run.italic:
         text = f"<em>{text}</em>"
     if run.script:
         text = f"<{run.script}>{text}</{run.script}>"
-    if any(word.fraction or word.styles or word.overlines or word.join_hyphen or "̃" in word.text or "≅" in word.text for _, word, _ in run.words):
+    if any(word.above or word.fraction or word.styles or word.overlines or word.join_hyphen or "̃" in word.text or "≅" in word.text for _, word, _ in run.words):
         text = render_inline(run.words, family, allow_math)
     link = run.link
     if link and link.target.startswith("#p"):

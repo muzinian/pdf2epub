@@ -209,3 +209,26 @@ class RecoveryTests(unittest.TestCase):
         self.assertNotIn("D","".join(body.itertext()))
         protected = replace(sheet,links=(Link(sheet.lines[0].box,"#p1"),))
         self.assertEqual(reconstruct_page(protected,10,ConversionReport()).graphics,(box,))
+
+    def test_chain_requires_direction_evidence_and_preserves_each_label(self):
+        graphic = Rect(28,20,74,28)
+        lines = [line(piece("P",20,19)),line(piece("u",35,15,6)),
+                 line(piece("Q",48,19)),line(piece("v",62,15,6)),line(piece("R",77,19))]
+        original = page(lines,graphics=(graphic,))
+        arrows = ((Rect(30,24,45,24),"←"),(Rect(56,24,72,24),"→"))
+        fixed = reconstruct_page(replace(original,arrows=arrows),10,ConversionReport())
+        body, _, _ = build(fixed)
+        self.assertEqual(["".join(e.itertext()) for e in body.findall(".//{*}mover")],["←u","→v"])
+        self.assertFalse(fixed.graphics)
+        self.assertEqual(reconstruct_page(original,10,ConversionReport()),original)
+
+    def test_multiple_paths_keep_only_local_ink(self):
+        graphic = Rect(45,19,70,31)
+        sheet = page([line(piece("From",10,width=24),piece("P",37)),line(piece("v",54,15,6)),
+                      line(piece("Q",73),piece("onward",80))],graphics=(graphic,))
+        fixed = reconstruct_page(sheet,10,ConversionReport())
+        body, _, _ = build(fixed)
+        self.assertIsNotNone(body.find(".//{*}p/{*}img"))
+        self.assertIn("onward","".join(body.itertext()))
+        linked = replace(sheet,links=(Link(graphic,"#p1"),))
+        self.assertEqual(reconstruct_page(linked,10,ConversionReport()),linked)
