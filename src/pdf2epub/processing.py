@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from dataclasses import asdict
 
 from .domain import Block, Document, Source
-from .print_layout import (epigraph_lines, list_starts, margin, mark_notes, note_number, paragraph_role,
+from .print_layout import (epigraph_lines, list_starts, margin, mark_notes, note_number, note_rules, paragraph_role,
                            remove_margins, running_heads, starts_indented)
 from .structured import recover_structure
 from .visual import contains_center, envelope, height, protect_ink, regions, spaces, title_key
@@ -223,6 +223,7 @@ def navigation(raw, pages):
 def compose(raw, rules, report):
     pages = {}
     omitted = {}
+    separators = note_rules(raw.pages, rules.body_height)
     heads = running_heads(raw.pages, rules.body_height)
 
     titles = defaultdict(set)
@@ -230,7 +231,8 @@ def compose(raw, rules, report):
         titles[number].add(title_key(title))
     outline = set().union(*titles.values())
     for page in raw.pages:
-        page, excluded = remove_margins(page, heads.get(page.number), rules.body_height, report)
+        page, excluded = remove_margins(page, heads.get(page.number), rules.body_height,
+                                        report, separators[page.number])
         omitted[page.number] = excluded
         blocks = layout(page, report, titles[page.number], outline, excluded)
         pages[page.number] = recover(page, blocks, report, body_height=rules.body_height)

@@ -158,3 +158,22 @@ class RecoveryTests(unittest.TestCase):
         book.cover = "face"
         with self.assertRaises(ValueError):
             link(book, report)
+
+    def test_raised_reference_does_not_hide_end_mark(self):
+        for size, image in [(4, False), (10, True)]:
+            sheet = page([line(piece("Done.",20), piece("2",30,size=size)), line(piece("△",270))])
+            body, _, _ = build(sheet)
+            self.assertEqual(body.find(".//{*}figure") is not None, image)
+
+    def test_separator_on_continuation_requires_linked_examples(self):
+        from pdf2epub.print_layout import note_rules
+        bar = Rect(20,390,150,394)
+        ref = line(piece("See",20),piece("3",30,size=4))
+        note = line(piece("3",22,395,4),piece("Hint",28,395,8))
+        examples = [page([ref,note],n,(bar,),(Link(ref.fragments[-1].box,f"#p{n}",position=(22,395)),))
+                    for n in range(1,4)]
+        more = page([line(piece("more",20,396,8))],4,(bar,))
+        self.assertFalse(note_rules(examples[:2]+[more],10))
+        self.assertEqual(note_rules(examples+[more],10)[4],{bar})
+        protected = replace(more,links=(Link(bar,"#p1"),))
+        self.assertNotIn(4,note_rules(examples+[protected],10))

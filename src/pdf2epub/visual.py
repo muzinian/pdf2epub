@@ -176,6 +176,15 @@ def risk(lines, contents):
     return ""
 
 
+def sentence_end(line):
+    text = line.text.rstrip()
+    if line.fragments:
+        last = line.fragments[-1]
+        if last.text.isdecimal() and script(last, line) == "sup":
+            text = text.removesuffix(last.text).rstrip()
+    return text.rstrip(")’”").endswith((".", "!", "?", "。"))
+
+
 def row_block(page, ids, contents, titles):
     lines = [page.lines[i] for i in ids]
     source = Source(page.number, envelope(l.box for l in lines), ids)
@@ -186,7 +195,7 @@ def row_block(page, ids, contents, titles):
             and not any(a.box.overlaps(lines[0].fragments[-1].box) for a in page.links)):
         end_mark = lines[0].text[-1]
     if (len(lines) == 2 and not contents and lines[-1].text in ("△", "□", "∎", "◻")
-            and lines[0].text.endswith((".", "!", "?", "。"))
+            and sentence_end(lines[0])
             and lines[1].box.left > page.bounds.right * .72
             and lines[1].box.left - lines[0].box.right > height(lines[0].box)
             and not any(a.box.overlaps(lines[1].box) for a in page.links)):

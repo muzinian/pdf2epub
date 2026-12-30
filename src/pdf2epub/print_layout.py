@@ -11,7 +11,7 @@ def rule(box, page, scale, *, above_note=False):
     width = box.right - box.left
     return (0 < height(box) <= 0.6 * scale and width >= 12 * height(box)
             and not any(a.box.overlaps(box) and
-                        (not above_note or a.box.top < box.bottom - .12 * height(box))
+                        (not above_note or a.box.top < box.bottom - .25 * height(box))
                         for a in page.links))
 
 
@@ -45,14 +45,47 @@ def running_heads(pages, body):
             key = (round(page.bounds.right), round(bar.top), round(bar.right - bar.left),
                    round(page.lines[i].box.bottom))
             groups[key].append((page.number, candidate))
-    return dict(item for group in groups.values() if len(group) >= 3 for item in group)
+    heads = dict(item for group in groups.values() if len(group) >= 3 for item in group)
+    # A tall glyph can interrupt a recurring rule in the graphics mask.
+    templates = defaultdict(set)
+    for page in pages:
+        if page.number in heads:
+            templates[page.bounds].add(heads[page.number][1])
+    for page in pages:
+        if page.number in heads or page.rotation or len(page.lines) < 2:
+            continue
+        rows = visual_rows(page.lines)
+        if len(rows) < 2 or len(rows[0]) != 1:
+            continue
+        i, = rows[0]
+        line = page.lines[i]
+        box = line.box
+        if line.mono or height(box) > 1.1*body or any(a.box.overlaps(box) for a in page.links):
+            continue
+        for bar in page.graphics:
+            if (not rule(bar, page, body) or not 0 <= box.bottom-bar.top <= .25*body
+                    or any(page.lines[j].box.top <= bar.bottom for j in rows[1])):
+                continue
+            if any(t.left == bar.left and t.top == bar.top and t.bottom == bar.bottom
+                   and t.left <= box.left < box.right <= t.right
+                   and (bar == t or abs(bar.right-box.left) < .1*body) for t in templates[page.bounds]):
+                heads[page.number] = (i, bar)
+                break
+    return heads
 
 
-def remove_margins(page, head, body, report):
+def remove_margins(page, head, body, report, separators=()):
+    if separators:
+        for bar in sorted(separators, key=lambda b: b.top):
+            report.records.append(dict(kind="note_rule", page=page.number, rule=asdict(bar)))
+        page = replace(page, graphics=tuple(b for b in page.graphics if b not in separators))
     omitted = []
     if head:
         index, bar = head
-        page = replace(page, graphics=tuple(b for b in page.graphics if b != bar))
+        title = page.lines[index].box
+        page = replace(page, graphics=tuple(b for b in page.graphics if b != bar and not (
+            b.overlaps(title) and b.bottom < bar.top and height(b) < body/2
+            and b.right-b.left < body/2 and not any(a.box.overlaps(b) for a in page.links))))
         omitted.append(index)
         report.records.append(dict(kind="running_head", page=page.number, line=index, rule=asdict(bar)))
     if page.rotation or len(page.lines) <= len(omitted) + 1:
@@ -99,6 +132,34 @@ def note_link(page, line):
                 matches.append(link)
     if len(matches) == 1:
         return matches[0]
+
+
+def note_rules(pages, body):
+    """Learn common separators from linked notes before merging nearby graphics."""
+    matches = defaultdict(set)
+    candidates = []
+    for page in pages:
+        if page.rotation:
+            continue
+        for bar in page.graphics:
+            if not (bar.top > .5*page.bounds.bottom and rule(bar, page, body, above_note=True)
+                    and bar.right-bar.left < .65*page.bounds.right
+                    and not any(b != bar and b.overlaps(bar) for b in page.graphics)):
+                continue
+            key = (page.bounds, bar.left, bar.right, round(height(bar), 2))
+            for line in page.lines:
+                if (0 <= line.box.top-bar.bottom < .5*body and not line.mono
+                        and .55*body < height(line.box) < .94*body
+                        and bar.left <= line.box.left < bar.left+1.5*body):
+                    if note_link(page, line):
+                        matches[key].add(page.number)
+                    candidates.append((page.number, bar, key))
+                    break
+    result = defaultdict(set)
+    for number, bar, key in candidates:
+        if len(matches[key]) >= 3:
+            result[number].add(bar)
+    return result
 
 
 def note_continuation(page, note, line):

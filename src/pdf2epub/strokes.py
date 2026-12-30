@@ -7,6 +7,7 @@ import subprocess
 
 from .domain import Rect
 from .tools import ROOT
+from .visual import sentence_end
 
 
 def with_strokes(raw, source, work, report):
@@ -48,12 +49,12 @@ def terminal_box(page, box):
     if not mark or mark.left < .72*page.bounds.right or any(a.box.overlaps(box) for a in page.links):
         return
     mid = (mark.top + mark.bottom)/2
-    row = [i for i, line in enumerate(page.lines) if line.box.top < mid < line.box.bottom]
+    row = [i for i, line in enumerate(page.lines) if line.absorbed_by is None and line.box.top < mid < line.box.bottom]
     if len(row) != 1:
         return
     line = page.lines[row[0]]
     scale = line.box.bottom-line.box.top
-    if (line.box.right < mark.left and line.text.rstrip().endswith((".", "!", "?", "。"))
+    if (line.box.right < mark.left and sentence_end(line)
             and not line.mono and .3*scale < mark.bottom-mark.top < .95*scale):
         return row[0]
 
