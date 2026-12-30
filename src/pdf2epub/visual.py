@@ -61,7 +61,7 @@ def visual_rows(lines):
         return box.top + height(box) / 2
 
     rows = []
-    for i in sorted(range(len(lines)), key=center):
+    for i in sorted((j for j, line in enumerate(lines) if line.absorbed_by is None), key=center):
         if rows:
             first = rows[-1][0]
             tolerance = 0.45 * max(height(lines[first].box), height(lines[i].box))
@@ -180,6 +180,11 @@ def row_block(page, ids, contents, titles):
     lines = [page.lines[i] for i in ids]
     source = Source(page.number, envelope(l.box for l in lines), ids)
     end_mark = "□" if len(lines) == 1 and lines[0].terminal else ""
+    if (len(lines) == 1 and not contents and lines[0].text.endswith((". △", ". □", ". ∎"))
+            and lines[0].box.right > page.bounds.right * .72 and lines[0].fragments
+            and lines[0].fragments[-1].text == lines[0].text[-1]
+            and not any(a.box.overlaps(lines[0].fragments[-1].box) for a in page.links)):
+        end_mark = lines[0].text[-1]
     if (len(lines) == 2 and not contents and lines[-1].text in ("△", "□", "∎", "◻")
             and lines[0].text.endswith((".", "!", "?", "。"))
             and lines[1].box.left > page.bounds.right * .72

@@ -14,6 +14,7 @@ from pdf2epub.plugins.generic import prepare
 from pdf2epub.plugins.generic.markup import STYLE, compile_document
 from pdf2epub.print_layout import rule
 from pdf2epub.processing import analyze, compose
+from pdf2epub.reconstruction import reconstruct_page
 from pdf2epub.verify import verify
 from pdf2epub.visual import envelope
 from test_paragraphs import paragraphs, row
@@ -34,7 +35,7 @@ def compilation(sheet):
     report = ConversionReport()
     rules = prepare(raw, analyze(raw), b"schema=1")
     doc = compose(raw, rules, report)
-    rules.match_crops(doc)
+    rules.match_crops(doc, raw)
     return compile_document(doc, raw, lambda *args: b"crop", rules.resolution, report), report
 
 
@@ -67,6 +68,34 @@ class FormulaTests(unittest.TestCase):
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_overlay_keeps_prose_and_reports_both_original_lines(self):
+        lower = line(piece("Example",10,width=35),piece("→",50,width=12))
+        upper = line(piece("∼",53,17),piece("A",65))
+        original = page([lower,upper])
+        report = ConversionReport()
+        fixed = reconstruct_page(original,10,report)
+        body, records, _ = build(fixed)
+        arrow = body.find(".//{*}mover")
+        self.assertIsNotNone(arrow)
+        self.assertEqual([el.get("stretchy") for el in arrow], ["false", "false"])
+        self.assertIn("Example", "".join(body.itertext()))
+        layout = next(r for r in records.records if r["kind"]=="layout")
+        self.assertEqual(layout["coverage"][0]["lines"],(0,1))
+        self.assertEqual(original.lines[1].text, "∼ A")
+        linked = replace(original,links=(Link(upper.fragments[0].box,"#p1"),))
+        self.assertEqual(reconstruct_page(linked,10,report),linked)
+
+    def test_unknown_isolated_overlay_only_crops_the_symbol(self):
+        original = page([line(piece("Example",10,width=28),piece("+",45)),
+                         line(piece("?",45,18),piece("B",55))])
+        fixed = reconstruct_page(original,10,ConversionReport())
+        body, report, files = build(fixed)
+        self.assertIsNotNone(body.find(".//{*}p/{*}img"))
+        self.assertEqual(sum(name.startswith("img/") for name in files),1)
+        crop = next(r for r in report.records if r["kind"]=="image")
+        self.assertLess(crop["bounds"]["right"]-crop["bounds"]["left"],10)
+        self.assertIn("Example", "".join(body.itertext()))
+
     def test_first_note_line_may_be_indented_but_a_new_note_is_not_a_continuation(self):
         ref = line(piece("See", 20, 60, width=25), piece("3", 48, 60, 4))
         first = line(piece("3", 32, 400, 4), piece("Explanation", 39, 400, width=235))

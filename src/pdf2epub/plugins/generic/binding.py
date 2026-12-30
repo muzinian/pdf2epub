@@ -140,7 +140,8 @@ def runs_for(page, block, index, bindings, destinations, report):
         marker_end = (i == 1 and block.role in ("item", "hanging")
                       and pieces[0][0].text == block.text.split(maxsplit=1)[0])
         rich = bool(piece.styles or piece.overlines or piece.join_hyphen)
-        if (runs and not marker_end and not (block.end_mark == piece.text and i == len(pieces)-1) and
+        isolated = piece.inline_crop or (runs and runs[-1].words and runs[-1].words[-1][1].inline_crop)
+        if (runs and not isolated and not marker_end and not (block.end_mark == piece.text and i == len(pieces)-1) and
                 ((rich and runs[-1].words and not link) or
                  (runs[-1].script == style and runs[-1].italic == piece.italic))
                 and same_run(runs[-1], link, label)):

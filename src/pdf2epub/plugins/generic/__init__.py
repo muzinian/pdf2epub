@@ -56,13 +56,15 @@ api_version = 2
 def compile(context):
     from ...domain import ConversionReport
     from ...processing import compose
+    from ...reconstruction import reconstruct
     from .markup import compile_document
 
     report = ConversionReport()
     raw = context.raw_document
     rules = prepare(raw, context.analysis, context.config, context.warn)
+    raw = reconstruct(raw, rules.body_height, report)
     doc = compose(raw, rules, report)
-    rules.match_crops(doc)
+    rules.match_crops(doc, raw)
     result = compile_document(doc, raw, context.render, rules.resolution, report, context.jobs)
     rules.report_unused()
     result.records.extend(report.records)

@@ -68,9 +68,13 @@ class Settings:
             return reject("", entry, "Duplicate override, keeping first valid rule")
         self.overrides[page, box] = dpi, path
 
-    def match_crops(self, document):
+    def match_crops(self, document, raw=None):
         for page, blocks in document.pages.items():
             areas = [b.crop_source.box for group in blocks for b in group.leaves() if b.kind == "image"]
+            if raw:
+                areas.extend(f.inline_crop for b in blocks if b.kind == "paragraph"
+                             for i in b.source.lines for f in raw.pages[page-1].lines[i].fragments
+                             if f.inline_crop)
             self.match_page(page, areas)
 
     def match_page(self, page, areas):

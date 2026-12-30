@@ -72,6 +72,7 @@ class TextFragment:
     styles: tuple[GlyphStyle | None, ...] = ()
     overlines: tuple[int, ...] = ()
     join_hyphen: bool = False
+    inline_crop: Rect | None = None
 
 
 @dataclass(frozen=True)
@@ -83,6 +84,7 @@ class Line:
     fragments: tuple[TextFragment, ...] = ()
     terminal: Rect | None = None
     math_crop: bool = False
+    absorbed_by: int | None = None
 
 
 @dataclass(frozen=True)

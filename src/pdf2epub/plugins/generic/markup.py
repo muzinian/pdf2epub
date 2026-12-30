@@ -8,7 +8,7 @@ from ...typography import body_family
 from .binding import bind
 from .continuations import connect, repair_wraps, vocabulary
 from .destinations import Destinations
-from ...api import Compilation, LogicalDocument, Reference, Resource, Symbol
+from ...api import Compilation, LogicalDocument, Reference, Resource, Source, Symbol
 
 STYLE = b"""
 body{line-height:1.5;margin:5%;font-family:"Latin Modern Roman","Times New Roman",serif}
@@ -29,6 +29,7 @@ p.item,p.hanging{position:relative;padding-left:3.5em;text-indent:0}
 .marker{position:absolute;left:0;top:0;width:3em;text-align:right;text-indent:0}
 math,.math,.operator{text-indent:0;white-space:normal}
 math{font-style:normal}
+img.inline-formula{vertical-align:middle;width:auto}
 blockquote{margin:1em 6%}
 blockquote.epigraph{text-align:right;margin:1em 6% 0}
 p.attribution{text-align:right;margin:.15em 6% 1em}
@@ -69,13 +70,18 @@ def toc(outline, destinations):
             '<nav epub:type="page-list" hidden="hidden"><ol>' + pages + "</ol></nav>")
 
 
-def inline(run, links, page, family="serif", allow_math=True):
+def inline(run, links, page, family="serif", allow_math=True, images=None):
+    crop = run.words[0][1].inline_crop if run.words else None
+    if crop:
+        src = images[Source(page, crop)]
+        return (run.prefix + f'<img class="inline-formula" src="{src}" '
+                f'alt="{escape(run.text)}" style="height:1em"/>')
     text = escape(run.text)
     if run.italic:
         text = f"<em>{text}</em>"
     if run.script:
         text = f"<{run.script}>{text}</{run.script}>"
-    if any(word.styles or word.overlines or word.join_hyphen for _, word, _ in run.words):
+    if any(word.styles or word.overlines or word.join_hyphen or "̃" in word.text or "≅" in word.text for _, word, _ in run.words):
         text = render_inline(run.words, family, allow_math)
     link = run.link
     if link and link.target.startswith("#p"):
@@ -88,8 +94,13 @@ def inline(run, links, page, family="serif", allow_math=True):
     return run.prefix + text
 
 
+def original_lines(page, block):
+    ids = block.source.lines
+    return ids + tuple(i for i, line in enumerate(page.lines) if line.absorbed_by in ids)
+
+
 def check_coverage(page, blocks, omitted=()):
-    claimed = sorted([i for b in blocks for i in b.source.lines] + list(omitted))
+    claimed = sorted([i for b in blocks for i in original_lines(page, b)] + list(omitted))
     if claimed != list(range(len(page.lines))):
         raise ValueError(f"Page {page.number}: inconsistent line coverage")
     for b in blocks:
@@ -112,6 +123,12 @@ def render_images(doc, raw, result, render, dpi, jobs, report):
             for block in group.leaves():
                 if block.kind == "image" and block.crop_source not in tasks:
                     tasks[block.crop_source] = dpi(block.crop_source)
+                if block.kind in ("paragraph", "heading", "footnote", "contents"):
+                    for i in block.source.lines:
+                        for word in page.lines[i].fragments:
+                            if word.inline_crop:
+                                source = Source(page.number, word.inline_crop)
+                                tasks[source] = dpi(source)
 
     def crop(source):
         resolution, _ = tasks[source]
@@ -171,7 +188,7 @@ def block_markup(block, attrs, runs, links, images, page, family="serif"):
     visible = [r for r in runs if not r.label]
     if block.end_mark and visible and visible[-1].text == block.end_mark and not visible[-1].link:
         visible.pop()
-    parts = [inline(r, links, page.number, family, block.kind != "contents") for r in visible]
+    parts = [inline(r, links, page.number, family, block.kind != "contents", images) for r in visible]
     if (block.role in ("item", "hanging") and len(parts) > 1
             and runs[0].text == block.text.split(maxsplit=1)[0]):
         parts[0] = '<span class="marker">' + parts[0] + '</span>'
@@ -262,7 +279,7 @@ def compile_document(doc, raw, render, dpi, report, jobs=1):
         note_references(document, result, destinations, n)
         report.records.append(dict(
             kind="layout", page=n, source_lines=len(page.lines), blocks=len(blocks), omitted=omitted,
-            coverage=[dict(kind=b.kind, lines=b.source.lines, reason=b.role) for b in blocks],
+            coverage=[dict(kind=b.kind, lines=original_lines(page, b), reason=b.role) for b in blocks],
         ))
     connect(result, raw, doc, report, lexicon)
     return result
