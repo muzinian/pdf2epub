@@ -18,7 +18,7 @@ def blackboard(letter):
     return letter
 
 
-OPERATORS = "⋄⋆∗∼≡≤≥≠≢≇↦⟼⊂⊃∈∉∩∪→⟶←⇒⟹↔×÷⊥⊤¬∘⊕⊗∧∨∣≅◦⟨⟩"
+OPERATORS = "⁝∆⋄⋆∗∼≡≤≥≠≢≇↦⟼⊂⊃∈∉∩∪→⟶←⇒⟹↔×÷⊥⊤¬∘⊕⊗∧∨∣≅◦⟨⟩"
 PRIMES = "′″‴"
 PARTS = re.compile(r"[^\W\d_]+|\d+|.", re.DOTALL)
 
@@ -284,6 +284,8 @@ def render_inline(words, body="serif", allow_math=True):
     def mathematical(index):
         t = items[index]
         if t.value == "–":
+            if any(item.value == "⁝" for item in items) and any(item.value == "⟼" for item in items):
+                return True
             return (0 < index < len(items)-1 and items[index-1].value in ("(", "⟼", "↦")
                     and items[index+1].value in ("×", "◦", "∘", ","))
         if t.value in FUNCTIONS:

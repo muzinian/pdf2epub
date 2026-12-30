@@ -178,3 +178,39 @@ def recover_arrows(page, scale, hidden, report):
         page = replace(page, lines=tuple(lines), graphics=tuple(b for b in page.graphics if b != rect))
         report.records.append(dict(kind=kind, page=page.number, lines=ids, bounds=vars(rect)))
     return page
+
+
+def mapping_row(page, ids, scale):
+    """Recover separated mapping columns only with a printed mapping operator."""
+    lines = [page.lines[i] for i in ids]
+    if (len(lines) < 2 or any(l.mono or l.terminal or l.math_crop or not l.fragments for l in lines)
+            or any(re.search(r"[^\W\d_]{3,}", l.text) for l in lines)):
+        return
+    words = sorted((w for l in lines for w in l.fragments), key=lambda w:w.box.left)
+    box = envelope(l.box for l in lines)
+    if (any(a.box.overlaps(box) for a in page.links) or any(g.overlaps(box) for g in page.graphics)
+            or height(box) > 1.25*scale):
+        return
+    result = []
+    mapped = False
+    for w in words:
+        if (len(result) >= 2 and w.text == "→" and result[-1].text == "−"
+                and result[-2].text == "7" and result[-2].box.left == result[-2].box.right
+                and result[-2].box.left == result[-1].box.left
+                and result[-1].box.left < w.box.left < result[-1].box.right
+                and result[-2].box.top == result[-1].box.top == w.box.top):
+            w = replace(w, text="⟼", box=envelope((w.box, result[-1].box)), styles=(None,))
+            del result[-2:]
+        if (result and w.text == "·" and result[-1].text.endswith(":")
+                and w.box.left >= result[-1].box.left-.1 and w.box.overlaps(result[-1].box)
+                and abs(w.box.right-result[-1].box.right) < .1):
+            prior = result.pop()
+            w = replace(prior, text=prior.text[:-1]+"⁝")
+        if result and w.box.left < result[-1].box.right-.1*scale:
+            return
+        mapped |= w.text in ("⟼","↦") or (w.text in ("7−→","7→")
+                  and any(s and s.family == "math" and re.search("symbols|cmsy", s.font, re.I)
+                          for s in w.styles))
+        result.append(w)
+    if mapped:
+        return result

@@ -252,3 +252,27 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual("".join(first.itertext()),"m=n.")
         self.assertEqual(second.get("display"),"inline")
         self.assertIsNotNone(body.find('.//{*}span[@class="expression"]/{*}math'))
+
+    def test_mapping_columns_need_a_real_operator(self):
+        prefix = line(piece("T:",10,width=10),piece("·",17,width=3))
+        left = line(piece("m",74))
+        right = line(piece("n",110))
+        stem = line(piece("7",89,width=0),piece("→",94,width=9))
+        bar = line(piece("−",89,width=7))
+        sheet = page([prefix,left,stem,bar,right])
+        fixed = reconstruct_page(sheet,10,ConversionReport())
+        self.assertEqual(fixed.lines[0].text,"T⁝ m ⟼ n")
+        body, _, _ = build(fixed)
+        self.assertIn("⟼","".join(body.itertext()))
+        ordinary = page([prefix,left,right])
+        self.assertEqual(reconstruct_page(ordinary,10,ConversionReport()),ordinary)
+
+    def test_cluster_also_keeps_side_label_on_diagonal_drawing(self):
+        graphic = Rect(80,35,160,115)
+        inside = [line(piece("w",90,y)) for y in (50,70,90)]
+        external = line(piece("R",73,65))
+        original = page(inside+[external],graphics=(graphic,))
+        fixed = reconstruct_page(original,10,ConversionReport())
+        self.assertEqual(fixed.graphics[0].left,73)
+        prose = page(inside+[line(piece("word",73,65))],graphics=(graphic,))
+        self.assertEqual(reconstruct_page(prose,10,ConversionReport()).graphics,(graphic,))

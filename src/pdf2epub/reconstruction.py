@@ -4,7 +4,7 @@ from dataclasses import replace
 from itertools import chain
 import re
 
-from .arrow_rows import recover_arrows
+from .arrow_rows import mapping_row, recover_arrows
 from .domain import Rect, Source, TextFragment
 from .mathematics import fragments
 from .strokes import terminal_box
@@ -232,16 +232,20 @@ def diagram_bounds(page, rect, scale, hidden):
     if height(rect) < 1.5*scale or rect.right-rect.left < scale:
         return rect
     labels = []
+    # Diagonal paths may lack a separately extracted vertical stroke.
+    # Require a cluster of compact labels inside the drawing in that case.
+    interior = [l for l in page.lines if within(l.box,rect) and not l.mono and l.text]
+    cluster = len(interior) >= 3 and all(not re.search(r"[^\W\d_]{3,}", l.text) for l in interior)
     for i, line in enumerate(page.lines):
         b = line.box
         if (i in hidden or line.mono or not line.fragments or line.absorbed_by is not None
                 or b.right-b.left > 5*scale or height(b) > 1.25*scale
-                or not rect.left-.5*scale < (b.left+b.right)/2 < rect.right+.5*scale
-                or not -.15*scale <= max(rect.top-b.bottom, b.top-rect.bottom) <= .45*scale
+                or not -.15*scale <= max(rect.top-b.bottom, b.top-rect.bottom,
+                                         rect.left-b.right, b.left-rect.right) <= .45*scale
                 or re.search(r"[^\W\d_]{3,}|[=;!?]", line.text)
                 or not any(s and s.family in ("math", "ams") for w in line.fragments for s in w.styles)):
             continue
-        if any(s.left == s.right and b.left <= s.left <= b.right
+        if cluster or any(s.left == s.right and b.left <= s.left <= b.right
                and (0 <= s.top-b.bottom < .85*scale or 0 <= b.top-s.bottom < .85*scale)
                and within(s,rect) for s in page.strokes):
             labels.append(i)
@@ -278,7 +282,9 @@ def reconstruct_page(page, scale, report):
     for ids in visual_rows(page.lines):
         if labels.intersection(ids) or any(l.absorbed_by in ids for l in page.lines):
             continue
-        result = reassemble(page, ids) or isolate_formulas(page, ids, scale)
+        mapped = mapping_row(page, ids, scale)
+        result = ((rebuild(lines[ids[0]], mapped), ["mapping"]) if mapped else
+                  reassemble(page, ids) or isolate_formulas(page, ids, scale))
         if not result:
             continue
         line, changes = result
