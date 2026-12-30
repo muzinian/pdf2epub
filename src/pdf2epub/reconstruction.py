@@ -5,7 +5,8 @@ from itertools import chain
 import re
 
 from .arrow_rows import recover_arrows
-from .domain import Rect, Source
+from .domain import Rect, Source, TextFragment
+from .mathematics import fragments
 from .strokes import terminal_box
 from .visual import envelope, height, risk, script, visual_rows
 
@@ -177,6 +178,55 @@ def reassemble(page, ids):
         return rebuild(reference, output), resolved
 
 
+def isolate_formulas(page, ids, scale):
+    """Use the smallest unambiguous run for undecoded stacked glyphs inside prose."""
+    lines = [page.lines[i] for i in ids]
+    if (risk(lines, False) != "overprint" or len({l.group for l in lines}) != 1
+            or any(not l.fragments or l.terminal for l in lines)):
+        return
+    words = sorted(chain.from_iterable(l.fragments for l in lines), key=lambda w: w.box.left)
+    if not any(re.search(r"[^\W\d_]{3,}", w.text) for w in words):
+        return
+    row = envelope(l.box for l in lines)
+    if height(row) > 1.3*scale or any(g.overlaps(row) for g in page.graphics):
+        return
+    clusters = []
+    edge = row.left
+    for w in words:
+        if w.box.left-edge > 2*scale:
+            return
+        if not clusters or w.box.left >= edge-.08*scale:
+            clusters.append([])
+        clusters[-1].append(w)
+        edge = max(edge,w.box.right)
+    result, changes = [], []
+    for cluster in clusters:
+        if len(cluster) == 1:
+            result.extend(cluster)
+            continue
+        box = envelope(w.box for w in cluster)
+        if (box.right-box.left > 5*scale or any(len(w.text) > 3 for w in cluster)
+                or not any(s and s.family == "math" for w in cluster for s in w.styles)):
+            return
+        # A large accent's metric box can extend down into the next line.
+        below = [l.box.top for i,l in enumerate(page.lines) if i not in ids
+                 and l.box.left < box.right and box.left < l.box.right
+                 and l.box.top > row.top+.9*scale]
+        bottom = min([row.bottom+.2, *below])
+        crop = Rect(box.left-.4, row.top-.4, box.right+.4, bottom)
+        if (not within(crop,page.bounds) or any(a.box.overlaps(crop) for a in page.links)
+                or any(w.box.overlaps(crop) for w in words if w not in cluster)
+                or any(l.box.overlaps(crop) and min(l.box.bottom-crop.top,crop.bottom-l.box.top) > .22*scale
+                       for i,l in enumerate(page.lines) if i not in ids)):
+            return
+        alt = "".join(t.value for t in fragments(("",w,"") for w in cluster))
+        result.append(TextFragment(alt, box, cluster[0].order,
+                                   inline_crop=crop, size=.8*scale))
+        changes.append("inline_crop")
+    if changes:
+        return rebuild(lines[0],result), changes
+
+
 def diagram_bounds(page, rect, scale, hidden):
     """Include compact node labels just beyond the end of a shaft."""
     if height(rect) < 1.5*scale or rect.right-rect.left < scale:
@@ -228,7 +278,7 @@ def reconstruct_page(page, scale, report):
     for ids in visual_rows(page.lines):
         if labels.intersection(ids) or any(l.absorbed_by in ids for l in page.lines):
             continue
-        result = reassemble(page, ids)
+        result = reassemble(page, ids) or isolate_formulas(page, ids, scale)
         if not result:
             continue
         line, changes = result

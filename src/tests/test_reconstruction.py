@@ -232,3 +232,13 @@ class RecoveryTests(unittest.TestCase):
         self.assertIn("onward","".join(body.itertext()))
         linked = replace(sheet,links=(Link(graphic,"#p1"),))
         self.assertEqual(reconstruct_page(linked,10,ConversionReport()),linked)
+
+    def test_unreadable_stack_preserves_surrounding_prose(self):
+        left = line(piece("Before",10,width=25),piece("u",40),piece("?",41,width=11))
+        right = line(piece("v",46),piece("after",56,width=20))
+        original = page([left,right])
+        fixed = reconstruct_page(original,10,ConversionReport())
+        body, _, _ = build(fixed)
+        self.assertIn("Before","".join(body.itertext()))
+        self.assertIn("after","".join(body.itertext()))
+        self.assertIsNotNone(body.find(".//{*}p/{*}img"))
