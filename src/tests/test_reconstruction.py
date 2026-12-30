@@ -276,3 +276,24 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(fixed.graphics[0].left,73)
         prose = page(inside+[line(piece("word",73,65))],graphics=(graphic,))
         self.assertEqual(reconstruct_page(prose,10,ConversionReport()).graphics,(graphic,))
+
+    def test_detached_raised_reference_requires_a_jump_to_the_note(self):
+        ref = piece("2",50,21,4)
+        original = page([line(piece("Done.",20,width=30)),line(ref),line(piece("□",270))])
+        self.assertEqual(reconstruct_page(original,10,ConversionReport()),original)
+        linked = replace(original,links=(Link(ref.box,"#p1",position=(30,400)),))
+        fixed = reconstruct_page(linked,10,ConversionReport())
+        self.assertEqual(fixed.lines[1].absorbed_by,0)
+        body, _, _ = build(fixed)
+        self.assertEqual(body.find('.//{*}span[@class="end-mark"]').text,"□")
+
+    def test_label_index_masking_an_arrow(self):
+        label = line(piece("v",31,18,5))
+        baseline = line(piece("P",20),piece("3",36,20,4,width=3),piece("Q",45))
+        sheet = page([label,baseline])
+        self.assertEqual(reconstruct_page(sheet,10,ConversionReport()),sheet)
+        visible = replace(sheet,arrows=((Rect(30,25,41,25),"←"),))
+        body, _, _ = build(reconstruct_page(visible,10,ConversionReport()))
+        mover = body.find('.//{*}mover')
+        self.assertEqual("".join(mover.itertext()),"←v3")
+        self.assertIsNotNone(mover.find('{*}msub'))

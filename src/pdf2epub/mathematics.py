@@ -133,8 +133,10 @@ def mark_text(part):
 
 def atom(part):
     if part.above:
-        return (f'<mover accent="false"><mo stretchy="false">{escape(part.value)}</mo>'
-                f'<mi>{escape(part.above)}</mi></mover>')
+        label = f"<mi>{escape(part.above)}</mi>"
+        if part.above[1:].isdecimal():
+            label = f"<msub><mi>{escape(part.above[0])}</mi><mn>{part.above[1:]}</mn></msub>"
+        return f'<mover accent="false"><mo stretchy="false">{escape(part.value)}</mo>{label}</mover>'
     if part.fraction:
         top, bottom = part.fraction
         return f"<mfrac><mn>{escape(top)}</mn><mn>{escape(bottom)}</mn></mfrac>"

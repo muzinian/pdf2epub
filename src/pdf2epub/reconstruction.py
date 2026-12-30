@@ -8,7 +8,7 @@ from .arrow_rows import mapping_row, recover_arrows
 from .domain import Rect, Source, TextFragment
 from .mathematics import fragments
 from .strokes import terminal_box
-from .visual import envelope, height, risk, script, visual_rows
+from .visual import contains_center, envelope, height, risk, script, sentence_end, visual_rows
 
 
 def rebuild(line, words):
@@ -112,9 +112,10 @@ def reassemble(page, ids):
             or any(l.absorbed_by is not None for l in lines)):
         return
     box = envelope(l.box for l in lines)
-    if any(b.overlaps(box) for b in page.graphics):
-        return
     scale = max(height(l.box) for l in lines)
+    if any(b.overlaps(box) and min(b.bottom-box.top,box.bottom-b.top) > .05*scale
+           for b in page.graphics):
+        return
     prose = any(re.search(r"[^\W\d_]{2,}", l.text) for l in lines)
     words = sorted(chain.from_iterable(l.fragments for l in lines),
                    key=lambda w: (w.box.left, w.text == "̸"))
@@ -234,13 +235,13 @@ def diagram_bounds(page, rect, scale, hidden):
     labels = []
     # Diagonal paths may lack a separately extracted vertical stroke.
     # Require a cluster of compact labels inside the drawing in that case.
-    interior = [l for l in page.lines if within(l.box,rect) and not l.mono and l.text]
+    interior = [l for l in page.lines if l.box.overlaps(rect) and not l.mono and l.text]
     cluster = len(interior) >= 3 and all(not re.search(r"[^\W\d_]{3,}", l.text) for l in interior)
     for i, line in enumerate(page.lines):
         b = line.box
         if (i in hidden or line.mono or not line.fragments or line.absorbed_by is not None
                 or b.right-b.left > 5*scale or height(b) > 1.25*scale
-                or not -.15*scale <= max(rect.top-b.bottom, b.top-rect.bottom,
+                or not -.25*scale <= max(rect.top-b.bottom, b.top-rect.bottom,
                                          rect.left-b.right, b.left-rect.right) <= .45*scale
                 or re.search(r"[^\W\d_]{3,}|[=;!?]", line.text)
                 or not any(s and s.family in ("math", "ams") for w in line.fragments for s in w.styles)):
@@ -251,6 +252,11 @@ def diagram_bounds(page, rect, scale, hidden):
             labels.append(i)
     if not labels:
         return rect
+    # A node's subscript may have a separate text box outside the shaft.
+    nodes = tuple(labels)
+    labels.extend(i for i,l in enumerate(page.lines) if i not in hidden and i not in labels
+                  and l.text.isalnum() and len(l.text) <= 2 and height(l.box) < .7*scale
+                  and any(l.box.overlaps(page.lines[j].box) for j in nodes))
     grown = envelope([rect, *(page.lines[i].box for i in labels)])
     if (any(b != rect and grown.overlaps(b) for b in page.graphics)
             or any(grown.overlaps(a.box) for a in page.links)
@@ -258,6 +264,20 @@ def diagram_bounds(page, rect, scale, hidden):
                    for i, l in enumerate(page.lines))):
         return rect
     return grown
+
+
+def detached_reference(page, ids):
+    if len(ids) != 3:
+        return
+    body, number, end = (page.lines[i] for i in ids)
+    if (end.text not in ("△", "□", "∎") or end.box.left < .72*page.bounds.right
+            or not body.fragments or not number.text.isdecimal() or len(number.fragments) != 1
+            or not sentence_end(body) or not -.05*height(body.box) <= number.box.left-body.box.right < .3*height(body.box)
+            or script(number.fragments[0],body) != "sup"
+            or not any(contains_center(a.box,number.box) and a.target == f"#p{page.number}"
+                       and a.position and a.position[1] > body.box.bottom for a in page.links)):
+        return
+    return rebuild(body, body.fragments + number.fragments)
 
 
 def reconstruct_page(page, scale, report):
@@ -282,9 +302,14 @@ def reconstruct_page(page, scale, report):
     for ids in visual_rows(page.lines):
         if labels.intersection(ids) or any(l.absorbed_by in ids for l in page.lines):
             continue
-        mapped = mapping_row(page, ids, scale)
-        result = ((rebuild(lines[ids[0]], mapped), ["mapping"]) if mapped else
-                  reassemble(page, ids) or isolate_formulas(page, ids, scale))
+        reference = detached_reference(page, ids)
+        if reference:
+            ids = ids[:2]
+            result = reference, ["note_reference"]
+        elif mapped := mapping_row(page, ids, scale):
+            result = rebuild(lines[ids[0]], mapped), ["mapping"]
+        else:
+            result = reassemble(page, ids) or isolate_formulas(page, ids, scale)
         if not result:
             continue
         line, changes = result

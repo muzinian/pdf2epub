@@ -134,14 +134,61 @@ def inline_graphic(page, rect, scale, hidden):
 
 def protrusion(page, rect, scale):
     # A one-pixel residual at a slanted glyph edge after the padded text mask.
-    if max(height(rect), rect.right-rect.left) > .38*scale or any(
-            a.box.overlaps(rect) for a in page.links):
+    if any(a.box.overlaps(rect) for a in page.links):
+        return False
+    if any(height(l.box) > 1.3*scale and l.box.left < rect.left < rect.right < l.box.right
+           and 0 < rect.bottom-l.box.top < .1*scale and height(rect) < .26*height(l.box)
+           and not l.mono and l.fragments and not l.math_crop
+           and all(not s or s.family in ("serif","sans") for w in l.fragments for s in w.styles)
+           for l in page.lines):
+        return True
+    if max(height(rect), rect.right-rect.left) > .4*scale:
         return False
     return any(w.box.left < rect.left < w.box.right < rect.right
                and rect.left > w.box.right-.1*scale and w.box.top-.2*scale < rect.top
                and rect.bottom <= w.box.bottom and w.text.isalpha()
                and any(s and s.italic for s in w.styles)
                for l in page.lines if l.box.overlaps(rect) for w in l.fragments)
+
+
+def indexed_labels(page, lines, scale, hidden, report):
+    """A small label index may mask a shaft inside a full-width text box."""
+    for shaft, direction in page.arrows:
+        if (any(b.overlaps(shaft) for b in page.graphics)
+                or not .7*scale < shaft.right-shaft.left < 2*scale):
+            continue
+        labels = [(i,l) for i,l in enumerate(lines) if i not in hidden and len(l.fragments)==1
+                  and not l.mono and l.text.isalpha() and len(l.text)==1
+                  and .3*scale < height(l.box) < .7*scale
+                  and shaft.left-.15*scale < l.box.left < l.box.right < shaft.right
+                  and 0 < shaft.top-l.box.bottom < .3*scale]
+        if len(labels) != 1:
+            continue
+        j, label = labels[0]
+        for i,line in enumerate(lines):
+            if (i in hidden or line.mono or line.math_crop or not line.fragments
+                    or not line.box.top < shaft.top < line.box.bottom
+                    or not line.box.left < shaft.left < shaft.right < line.box.right):
+                continue
+            inside = [w for w in line.fragments if shaft.left < w.box.right and w.box.left < shaft.right]
+            if len(inside) != 1:
+                continue
+            index = inside[0]
+            if (not index.text.isdecimal() or not 0 <= shaft.top-index.box.bottom < .25*scale
+                    or not 0 < index.box.top-label.box.top < .4*scale
+                    or abs(index.box.left-label.box.right) > .12*scale
+                    or height(index.box) >= height(label.box)):
+                continue
+            box = Rect(shaft.left,shaft.top-.35*scale,shaft.right,shaft.top+.35*scale)
+            area = envelope((box,index.box,label.box))
+            if any(a.box.overlaps(area) for a in page.links):
+                continue
+            arrow = TextFragment(direction,box,index.order,styles=(None,),above=label.text+index.text)
+            parts = tuple(arrow if w is index else w for w in line.fragments)
+            lines[i] = replace(line,fragments=parts,text=" ".join(w.text for w in parts))
+            lines[j] = replace(label,fragments=(),text="",absorbed_by=i)
+            report.records.append(dict(kind="indexed_arrow", page=page.number, lines=(i,j)))
+            break
 
 
 def recover_arrows(page, scale, hidden, report):
@@ -153,6 +200,7 @@ def recover_arrows(page, scale, hidden, report):
         lines[i] = replace(lines[i], fragments=words, text=" ".join(w.text for w in words))
         lines[j] = replace(lines[j], text="", fragments=(), absorbed_by=i)
         report.records.append(dict(kind="arrow_label", page=page.number, lines=(i,j)))
+    indexed_labels(page, lines, scale, hidden, report)
     page = replace(page, lines=tuple(lines))
     for rect in page.graphics:
         if protrusion(page, rect, scale):
