@@ -18,6 +18,31 @@ def height(box):
     return box.bottom - box.top
 
 
+def contains_center(box, word):
+    return (box.left <= (word.left + word.right) / 2 <= box.right
+            and box.top <= (word.top + word.bottom) / 2 <= box.bottom)
+
+
+def script(piece, line):
+    if not piece.text.strip("′″‴"):
+        return ""
+    if any(s and s.family == "ams" for s in piece.styles):
+        # A normal-size double-struck glyph has a shallow bounding box; a smaller
+        # glyph in an actual index must still be tested against its neighbours.
+        sizes = [w.size for w in line.fragments if w.size]
+        if not sizes or not piece.size or piece.size >= .9*max(sizes):
+            return ""
+    scale = height(line.box)
+    if not scale or height(piece.box) > 0.65 * scale:
+        return ""
+    center = (piece.box.top + piece.box.bottom) / 2 - line.box.top
+    if center < 0.35 * scale:
+        return "sup"
+    if center > 0.65 * scale:
+        return "sub"
+    return ""
+
+
 def title_key(text):
     return "".join(c for c in normalize("NFKC", text).casefold() if c.isalnum())
 
@@ -135,6 +160,8 @@ def reading_order(page, rows, contents):
 
 
 def risk(lines, contents):
+    if any(l.math_crop for l in lines):
+        return "formula"
     if any(l.mono for l in lines):
         return "code"
     if any(re.search("[\ufffd\ue000-\uf8ff∑∫√∏∂∇∮]", l.text) for l in lines):
@@ -152,7 +179,14 @@ def risk(lines, contents):
 def row_block(page, ids, contents, titles):
     lines = [page.lines[i] for i in ids]
     source = Source(page.number, envelope(l.box for l in lines), ids)
-    reason = risk(lines, contents)
+    end_mark = "□" if len(lines) == 1 and lines[0].terminal else ""
+    if (len(lines) == 2 and not contents and lines[-1].text in ("△", "□", "∎", "◻")
+            and lines[0].text.endswith((".", "!", "?", "。"))
+            and lines[1].box.left > page.bounds.right * .72
+            and lines[1].box.left - lines[0].box.right > height(lines[0].box)
+            and not any(a.box.overlaps(lines[1].box) for a in page.links)):
+        end_mark = lines[1].text
+    reason = risk(lines[:1] if end_mark and len(lines) == 2 else lines, contents)
     if reason:
         return Block("image", source, role=reason)
     text = ""
@@ -162,7 +196,7 @@ def row_block(page, ids, contents, titles):
         return Block("contents", source, text)
     if title_key(text) in titles:
         return Block("heading", source, text)
-    return Block("line", source, text)
+    return Block("line", source, text, end_mark=end_mark)
 
 
 def joined(a, b):
@@ -205,8 +239,8 @@ def wrapped_entry(previous, block, outline):
             and -0.2 * height(a) <= b.top - a.bottom <= height(a))
 
 
-def regions(page, titles, outline):
-    rows = visual_rows(page.lines)
+def regions(page, titles, outline, omitted=()):
+    rows = [ids for ids in visual_rows(page.lines) if len(ids) != 1 or ids[0] not in omitted]
     contents = contents_rows(page, rows, outline)
     blocks = []
     previous = None
@@ -228,6 +262,10 @@ def regions(page, titles, outline):
             index = blocks.index(image)
             add_image(blocks, blocks.pop(index), index)
     for rect in page.graphics:
+        # Only consume the vector glyph if its associated text survived region recovery.
+        if any(b.end_mark == "□" and b.kind == "line"
+               and page.lines[b.source.lines[-1]].terminal == rect for b in blocks):
+            continue
         add_image(blocks, Block("image", Source(page.number, rect), role="graphic"))
     return blocks
 
@@ -247,6 +285,8 @@ def protect_ink(page, blocks):
                 continue
             other = line.box
             if other.left < right and other.right > left:
+                if other.top < box.top < other.bottom and other.bottom-box.top < .1*height(box):
+                    top = max(top, box.top)
                 if other.bottom <= box.top:
                     top = max(top, (box.top + other.bottom) / 2)
                 if other.top >= box.bottom:

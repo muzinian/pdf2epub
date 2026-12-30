@@ -5,9 +5,10 @@ from pathlib import Path
 from typing import Callable, NamedTuple, Protocol, TypedDict
 from xml.etree.ElementTree import Element
 
+from .mathematics import Token, mathml, render_inline
 from .checks import CheckResult, CheckStatus
 from .configuration import read_config, setting_warning, ignore_unknown
-from .domain import Diagnostic, Severity, RawDocument, Rect, Source, TextFragment
+from .domain import Diagnostic, GlyphStyle, Severity, RawDocument, Rect, Source, TextFragment
 from .raster_types import Crop, Images, Raster, Renderer, ScanRows
 from .publication import Compilation, LogicalDocument, Reference, Resource, Symbol
 
@@ -84,6 +85,7 @@ class UnsupportedLayout(Exception):
 
 
 __all__ = [
+    "GlyphStyle", "Token", "mathml", "render_inline",
     "read_config",
     "setting_warning",
     "ignore_unknown",
