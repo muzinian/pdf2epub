@@ -108,7 +108,7 @@ def mark_text(part):
     return "̅" if part.accent is True else part.accent
 
 
-def atom(part):
+def atom(part, *, flat=False):
     if part.children:
         base = math_row(part.children)
         if not base or not part.accent:
@@ -146,7 +146,10 @@ def atom(part):
         variant = ' lspace="0" rspace="0"'
     # Stretchy arrows can reserve a full extra line between the shaft and tilde.
     arrow = part.accent == "̃" and value in ("→", "⟶", "⟹")
-    fixed = ' stretchy="false"' if arrow else ""
+    # An inline-block can reserve the maximum width of every stretchy
+    # delimiter even when the rendered glyphs are much narrower.
+    delimiter = flat and value in ("⟨", "⟩", "(", ")", "[", "]", "{", "}")
+    fixed = ' stretchy="false"' if arrow or delimiter else ""
     node = f"<{kind}{variant}{fixed}>{escape(value)}</{kind}>"
     if part.accent:
         mark = mark_text(part)
@@ -187,6 +190,7 @@ def stacked(first, second):
 def math_row(items):
     """Use observed gaps for adjacent identifiers. Operators keep native spacing."""
     items = list(items)
+    flat = not any(t.script or t.accent or t.above or t.fraction for t in items)
     nodes = []
     i = 0
     while i < len(items):
@@ -201,7 +205,7 @@ def math_row(items):
             if (i and part.gap_em and part.value.isalnum()
                     and items[i-1].value.isalnum()):
                 nodes.append(f'<mspace width="{part.gap_em:.3f}em"/>')
-            node = atom(part)
+            node = atom(part, flat=flat)
             i += 1
         nodes.append(node)
     if not nodes:

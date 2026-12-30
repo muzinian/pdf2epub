@@ -60,3 +60,12 @@ class EvidenceTests(unittest.TestCase):
         result = markup(piece("14."), piece("u", 25), piece("=", 35), piece("v", 45))
         self.assertNotIn('alttext="14.', result)
         self.assertIn('alttext="u = v"', result)
+
+    def test_flat_delimiters_do_not_reserve_stretch_width(self):
+        from pdf2epub.api import Token, mathml
+        for a, b in ["⟨⟩", "()", "[]"]:
+            row = [Token(a), Token("q"), Token(b)]
+            self.assertEqual(mathml(row).count('stretchy="false"'), 2)
+            for tall in (Token("v", script="sup"), Token("u", accent="̂"),
+                         Token("r", fraction=("3", "5"))):
+                self.assertNotIn('stretchy="false"', mathml(row[:2]+[tall, row[2]]))
