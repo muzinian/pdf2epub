@@ -3,15 +3,16 @@
 from dataclasses import replace
 import re
 
-from .domain import Rect, TextFragment
+from .domain import Rect, TextFragment, Token
 from .visual import envelope, height
 
 
-def centered(label, shaft, size):
+def centered(label, shaft, size, *, below=False):
     box = label.box
+    offset = shaft.top - (box.top+box.bottom)/2
     return (len(label.text) == 1 and label.text.isalpha() and height(box) < .72*size
             and abs(box.left+box.right-shaft.left-shaft.right) < .43*size
-            and .16*size < shaft.top-(box.top+box.bottom)/2 < .87*size)
+            and .16*size < (-offset if below else offset) < .87*size)
 
 
 def glyph_labels(page, scale, hidden):
@@ -41,12 +42,36 @@ def glyph_labels(page, scale, hidden):
             yield i, j, word, replace(word, text=direction, styles=(None,), above=label.text)
 
 
+PARALLEL = {"→": "⇉", "←": "⇇"}
+
+
+def aligned_shafts(shafts, scale):
+    """A parallel pair has two distinct axes but the same start, end and direction."""
+    result = []
+    for box, direction in shafts:
+        if not result or result[-1][0].right < box.left:
+            result.append((box, direction))
+            continue
+        prior, d = result.pop()
+        if (d != direction or d not in PARALLEL
+                or max(abs(prior.left-box.left), abs(prior.right-box.right)) > .08*scale
+                or not .22*scale < abs(prior.top-box.top) < .6*scale):
+            return []
+        y = (box.top+prior.top)/2
+        result.append((Rect(min(box.left,prior.left), y, max(box.right,prior.right), y), PARALLEL[d]))
+    return result
+
+
 def recovered_chain(page, rect, scale, hidden):
-    """All shafts must be supported, on one axis, with a node on either side."""
-    if not (.42*scale < height(rect) < .95*scale and rect.right-rect.left > scale):
+    """Each arrow or parallel pair needs a node on either side."""
+    if not (.42*scale < height(rect) < 1.25*scale and rect.right-rect.left > scale):
         return
     shafts = sorted(((s,d) for s,d in page.arrows if rect.top < s.top < rect.bottom
                      and rect.left <= s.left < s.right <= rect.right), key=lambda a:a[0].left)
+    shafts = aligned_shafts(shafts, scale)
+    paired = any(d in PARALLEL.values() for _,d in shafts)
+    if not paired and height(rect) >= .95*scale:
+        return
     if not shafts or shafts[0][0].left-rect.left > .28*scale or rect.right-shafts[-1][0].right > .28*scale:
         return
     axis = shafts[0][0].top
@@ -58,7 +83,8 @@ def recovered_chain(page, rect, scale, hidden):
         if i in hidden or line.absorbed_by is not None:
             continue
         if not (line.box.top < axis < line.box.bottom or
-                any(centered(w,s,scale) for w in line.fragments for s,_ in shafts)):
+                any(centered(w,s,scale) or (d in PARALLEL.values() and centered(w,s,scale,below=True))
+                    for w in line.fragments for s,d in shafts)):
             continue
         if not line.fragments or line.mono or line.terminal or line.math_crop:
             return
@@ -67,21 +93,30 @@ def recovered_chain(page, rect, scale, hidden):
     if not words or any(a.box.overlaps(rect) for a in page.links):
         return
     for shaft, direction in shafts:
-        over = [w for w in words if w.box.left < shaft.right and shaft.left < w.box.right]
-        if len(over) > 1 or over and not centered(over[0],shaft,scale):
-            return
-        label = over[0].text if over else ""
-        if over:
-            if any(a.box.overlaps(over[0].box) for a in page.links):
+        labels = [w for w in words if w.box.left < shaft.right and shaft.left < w.box.right]
+        over = [w for w in labels if centered(w,shaft,scale)]
+        under = [w for w in labels if centered(w,shaft,scale,below=True)]
+        if direction in PARALLEL.values():
+            if len(labels) != 2 or len(over) != 1 or len(under) != 1:
                 return
-            words.remove(over[0])
+        elif len(labels) != len(over) or len(over) > 1:
+            return
+        for word in labels:
+            if any(a.box.overlaps(word.box) for a in page.links):
+                return
+            words.remove(word)
+        label = over[0].text if over else ""
         sides = [[w for w in words if w.box.top < axis < w.box.bottom and 0 <= distance(w) < .68*scale]
                  for distance in (lambda w: shaft.left-w.box.right, lambda w: w.box.left-shaft.right)]
         if any(not side or not any(len(w.text) <= 3 and any(c.isalnum() for c in w.text)
                                    for w in side) for side in sides):
             return
         box = Rect(shaft.left,axis-.35*scale,shaft.right,axis+.35*scale)
-        words.append(TextFragment(direction,box,0,styles=(None,),above=label))
+        if under:
+            token = Token(direction, above=label, below=under[0].text)
+            words.append(TextFragment(direction, box, 0, styles=(None,), expression=(token,)))
+        else:
+            words.append(TextFragment(direction, box, 0, styles=(None,), above=label))
     words.sort(key=lambda w:w.box.left)
     if any(not -.1*scale <= b.box.left-a.box.right <= 1.6*scale for a,b in zip(words,words[1:])):
         return
