@@ -1,12 +1,12 @@
 """Small inline expressions from font-backed tokens. Never infer a new operator."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from html import escape
 from itertools import groupby
 import re
-from unicodedata import lookup
+from unicodedata import combining, lookup
 
-from .domain import GlyphStyle
+from .domain import GlyphStyle, Rect
 
 
 def blackboard(letter):
@@ -18,7 +18,7 @@ def blackboard(letter):
     return letter
 
 
-OPERATORS = "⋄⋆∗∼≡≤≥≠⊂⊃∈∉∩∪→←⇒↔×÷⊥⊤¬∘⊕⊗∧∨∣"
+OPERATORS = "⋄⋆∗∼≡≤≥≠⊂⊃∈∉∩∪→←⇒↔×÷⊥⊤¬∘⊕⊗∧∨∣≅◦⟨⟩"
 PRIMES = "′″‴"
 PARTS = re.compile(r"[^\W\d_]+|\d+|.", re.DOTALL)
 
@@ -29,7 +29,9 @@ class Token:
     gap: str = ""
     style: GlyphStyle | None = None
     script: str = ""
-    accent: bool = False
+    accent: bool | str = False
+    box: Rect | None = None
+    gap_em: float = 0
 
     @property
     def special(self):
@@ -38,7 +40,7 @@ class Token:
 
     @property
     def eligible(self):
-        return (self.special or self.value.isdecimal() or self.value in "()+−-=[]{},<>/."
+        return (self.special or self.value.isdecimal() or self.value in "():+−-=[]{},<>/."
                 or (len(self.value) == 1 and self.value.isupper()))
 
 
@@ -49,51 +51,137 @@ def glyph(char, style):
     return char
 
 
-def tokens(words):
+MARKS = {"̂": "ˆ", "̃": "∼", "̅": "¯", "⃗": "→"}
+FUNCTIONS = {"cos", "sin", "tan", "log", "exp"}
+
+
+def measured_gap(previous, piece):
+    if not previous:
+        return 0
+    a, b = previous.box, piece.box
+    if a.top >= b.bottom or a.bottom <= b.top:
+        return 0
+    size = piece.size or previous.size or max(a.bottom - a.top, b.bottom - b.top)
+    gap = (b.left - a.right) / size if size else 0
+    return gap if .05 <= gap <= .65 else 0
+
+
+def fragments(words):
+    previous = None
     for gap, piece, script in words:
         text = piece.text[:-1] if piece.join_hyphen else piece.text
         if not text:
             continue
+        distance = measured_gap(previous, piece)
+        previous = piece
         styles = piece.styles or (None,)*len(text)
         def key(i):
             return styles[i], i if i in piece.overlines else None
         for (style, accent), indices in groupby(range(len(text)), key):
             segment = "".join(glyph(text[i], style) for i in indices)
             for value in PARTS.findall(segment):
-                yield Token(value, gap, style, script, accent is not None)
-                gap = ""
+                yield Token(value, gap, style, script, accent is not None, piece.box, distance)
+                gap, distance = "", 0
+
+
+def tokens(words):
+    pending = None
+    for part in fragments(words):
+        if pending and len(part.value) == 1:
+            a, b = pending.box, part.box
+            raised = (part.value == "ˆ" and len(pending.value) == 1 and pending.value.isalpha()
+                      and a.overlaps(b) and b.top < a.top and b.bottom < a.bottom)
+            if raised or (combining(part.value) and not part.gap):
+                mark = "̂" if raised else part.value
+                if len(pending.value) == 1 and mark in MARKS and not pending.accent:
+                    pending = replace(pending, accent=mark)
+                else:
+                    pending = replace(pending, value=pending.value+mark)
+                continue
+        if pending:
+            yield pending
+        pending = part
+    if pending:
+        yield pending
+
+
+def mark_text(part):
+    if not part.accent:
+        return ""
+    return "̅" if part.accent is True else part.accent
+
+
+def atom(part):
+    value = part.value
+    kind = "mn" if value.isdecimal() else "mi" if value.isalpha() else "mo"
+    variant = ""
+    if kind == "mi" and part.style:
+        if part.style.bold:
+            variant = ' mathvariant="bold"'
+        elif value in FUNCTIONS or (part.style.family == "serif" and not part.style.italic):
+            variant = ' mathvariant="normal"'
+    if value in ("⋄", "⋆"):
+        variant = ' mathsize="125%"'
+    if value in PRIMES:
+        variant = ' lspace="0" rspace="0"'
+    # Stretchy arrows can reserve a full extra line between the shaft and tilde.
+    fixed = ' stretchy="false"' if part.accent == "̃" and value in ("→", "⟶") else ""
+    node = f"<{kind}{variant}{fixed}>{escape(value)}</{kind}>"
+    if part.accent:
+        mark = mark_text(part)
+        node = f'<mover accent="true">{node}<mo{fixed}>{escape(MARKS.get(mark, mark))}</mo></mover>'
+    return node
+
+
+def scripts(items, i, base):
+    attached = {}
+    first = items[i]
+    while i < len(items) and items[i].script:
+        part = items[i]
+        if part.script not in ("sub", "sup") or part.script in attached:
+            return None, i
+        if attached and not stacked(first, part):
+            return None, i
+        pieces = [atom(part)]
+        i += 1
+        while (i < len(items) and part.box and items[i].box == part.box
+               and items[i].script == part.script and not items[i].gap):
+            pieces.append(atom(items[i]))
+            i += 1
+        attached[part.script] = pieces[0] if len(pieces) == 1 else "<mrow>"+"".join(pieces)+"</mrow>"
+    tag = "m" + "".join(k for k in ("sub", "sup") if k in attached)
+    return f'<{tag}>{base}{attached.get("sub","")}{attached.get("sup","")}</{tag}>', i
+
+
+def stacked(first, second):
+    a, b = first.box, second.box
+    return (a and b and max(a.left, b.left) < min(a.right, b.right)
+            and (a.bottom <= b.top or b.bottom <= a.top))
 
 
 def mathml(items):
-    """Return None for an ambiguous or incomplete script attachment."""
+    """Use observed gaps for adjacent identifiers. Operators keep native spacing."""
     items = list(items)
     nodes = []
-    prior_script = False
-    for part in items:
-        value = part.value
-        kind = "mn" if value.isdecimal() else "mi" if value.isalpha() else "mo"
-        variant = ""
-        if kind == "mi" and part.style:
-            if part.style.bold:
-                variant = ' mathvariant="bold"'
-            elif part.style.family == "serif" and not part.style.italic:
-                variant = ' mathvariant="normal"'
-        if value in ("⋄", "⋆"):
-            variant = ' mathsize="125%"'
-        node = f"<{kind}{variant}>{escape(value)}</{kind}>"
-        if part.accent:
-            node = f'<mover accent="true">{node}<mo>¯</mo></mover>'
-        if value in PRIMES:
-            node = f'<mo lspace="0" rspace="0">{value}</mo>'
+    i = 0
+    while i < len(items):
+        part = items[i]
         if part.script:
-            if not nodes or prior_script or part.script not in ("sup", "sub"):
+            if not nodes:
                 return None
-            node = f"<m{part.script}>{nodes.pop()}{node}</m{part.script}>"
+            node, i = scripts(items, i, nodes.pop())
+            if not node:
+                return None
+        else:
+            if (i and part.gap_em and part.value.isalnum()
+                    and items[i-1].value.isalnum()):
+                nodes.append(f'<mspace width="{part.gap_em:.3f}em"/>')
+            node = atom(part)
+            i += 1
         nodes.append(node)
-        prior_script = bool(part.script)
     if not nodes:
         return None
-    alt = "".join(t.gap + t.value + ("̅" if t.accent else "") for t in items).strip()
+    alt = "".join(t.gap + t.value + mark_text(t) for t in items).strip()
     return ('<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline" '
             f'alttext="{escape(alt)}"><mrow>{"".join(nodes)}</mrow></math>')
 
@@ -101,9 +189,9 @@ def mathml(items):
 def formula(items):
     """Leave prose delimiters outside. A font switch alone cannot make text a formula."""
     start, end = 0, len(items)
-    while start < end and items[start].value in ".,)]}":
+    while start < end and items[start].value in ".,:)]}⟩":
         start += 1
-    while end > start and items[end-1].value in ".,([{":
+    while end > start and items[end-1].value in ".,:([{⟨":
         end -= 1
     if not any(t.special for t in items[start:end]):
         return
@@ -112,7 +200,7 @@ def formula(items):
             (len(expr) > 1 and any(t.value in OPERATORS + "=+−" or t.script for t in expr))):
         return
     if any(sum(t.value == a for t in expr) != sum(t.value == b for t in expr)
-           for a,b in ("()", "[]", "{}")):
+           for a,b in ("()", "[]", "{}", "⟨⟩")):
         return
     result = mathml(expr)
     if result:
@@ -133,7 +221,8 @@ def plain(items, body):
 
     for (family, bold, italic, script, accent), group in groupby(items, attributes):
         first = next(group)
-        content = escape(first.value + "".join(t.gap+t.value for t in group))
+        suffix = mark_text(first) if isinstance(accent, str) else ""
+        content = escape(first.value + suffix + "".join(t.gap+t.value+suffix for t in group))
         if italic:
             content = f"<em>{content}</em>"
         if bold:
@@ -142,7 +231,7 @@ def plain(items, body):
             content = f'<span class="{family}">{content}</span>'
         if script in ("sup", "sub"):
             content = f"<{script}>{content}</{script}>"
-        if accent:
+        if accent is True:
             content = f'<span class="overline">{content}</span>'
         yield first.gap + content
 
@@ -153,8 +242,15 @@ def render_inline(words, body="serif", allow_math=True):
     if not allow_math:
         return "".join(plain(items, body))
     result, pending = [], []
-    for eligible, group in groupby(items, lambda t: bool(t.eligible)):
-        parts = list(group)
+    def mathematical(index):
+        t = items[index]
+        if t.value in FUNCTIONS:
+            return (index + 1 < len(items) and bool(items[index+1].special)
+                    and index > 0 and (items[index-1].value in ("=", "+", "−", "(")
+                                      or items[index-1].special))
+        return bool(t.eligible)
+    for eligible, group in groupby(range(len(items)), mathematical):
+        parts = [items[i] for i in group]
         match = formula(parts) if eligible else None
         if not match:
             pending.extend(parts)

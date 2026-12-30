@@ -114,7 +114,7 @@ def runs_for(page, block, index, bindings, destinations, report):
             link = entry
         prefix = spaces(pieces[i-1][0].text, piece.text) if i and not style else ""
         if i and (piece.text.startswith(("′", "″", "‴")) or
-                  (piece.text[:1] in ".,;:)]}" and (pieces[i-1][1] or pieces[i-1][0].text.endswith("′")))):
+                  (piece.text[:1] in ".,;:)]}" and (pieces[i-1][1] or pieces[i-1][0].text.endswith(("′", "ˆ", "̃"))))):
             prefix = ""
         split = linked_range(piece, page.links) if block.kind == "paragraph" and not style else None
         sections = section_links(piece, page.links) if not style and block.kind == "paragraph" else None

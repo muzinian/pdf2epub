@@ -9,6 +9,7 @@ from xml.etree import ElementTree as ET
 from pdf2epub.api import Resource
 from pdf2epub.domain import ConversionReport, GlyphStyle, Line, Link, RawDocument, Rect, TextFragment
 from pdf2epub.epub.writer import link, write
+from pdf2epub.mathematics import render_inline
 from pdf2epub.plugins.generic import prepare
 from pdf2epub.plugins.generic.markup import STYLE, compile_document
 from pdf2epub.print_layout import rule
@@ -35,6 +36,34 @@ def compilation(sheet):
     doc = compose(raw, rules, report)
     rules.match_crops(doc)
     return compile_document(doc, raw, lambda *args: b"crop", rules.resolution, report), report
+
+
+class FormulaTests(unittest.TestCase):
+    def test_only_actual_punctuation_and_measured_gaps(self):
+        for start, end, x, gap in [("pq", "=", 15, False), ("p", "q", 15, False),
+                                   ("p", "q", 18, True), ("p,", "q", 17, False)]:
+            result = render_inline([("", piece(start), ""), (" ", piece(end,x), ""),
+                                    (" ", piece("=r",30), "")])
+            root = ET.fromstring(result)
+            self.assertEqual("".join(root.itertext()), start+end+"=r")
+            self.assertEqual(root.find(".//{*}mspace") is not None, gap)
+        self.assertNotIn("<math", render_inline([("",piece("pq"),"")]))
+
+    def test_combining_mark_and_detached_hat_require_a_base(self):
+        combined = replace(piece("â"), styles=(piece("a").styles[0], None))
+        for parts in [[("",combined,"")], [("",piece("a"),""), (" ",piece("ˆ",12,17),"")]]:
+            self.assertIn("<mover", render_inline(parts))
+        self.assertNotIn("<mover", render_inline([("",piece("a"),""), (" ",piece("ˆ",18),"")]))
+        self.assertNotIn("<mover", render_inline([("",piece("a^"),"")]))
+
+    def test_script_groups_require_attachment_evidence(self):
+        base = ("",piece("b"),"")
+        inverse = render_inline([base, ("",piece("−1",15,19,6),"sup")])
+        self.assertIn("<msup><mi>b</mi><mrow>", inverse)
+        upper = ("", piece("n",15,18,5),"sup")
+        lower = ("", piece("t",15,26,5),"sub")
+        self.assertIn("<msubsup>", render_inline([base,upper,lower]))
+        self.assertNotIn("<msubsup>",render_inline([base,upper,("",piece("t",25,26,5),"sub")]))
 
 
 class RecoveryTests(unittest.TestCase):

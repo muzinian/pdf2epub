@@ -36,7 +36,7 @@ def script(piece, line):
     if not scale or height(piece.box) > 0.65 * scale:
         return ""
     center = (piece.box.top + piece.box.bottom) / 2 - line.box.top
-    if center < 0.35 * scale:
+    if center < 0.35 * scale or (height(piece.box) < .5*scale and center < .375*scale):
         return "sup"
     if center > 0.65 * scale:
         return "sub"
