@@ -2,6 +2,7 @@
 
 import re
 
+from ...reflow import ReflowProfile
 from ...configuration import ignore_unknown, read_config, setting_warning
 
 from .rules import Settings, valid_dpi
@@ -23,7 +24,7 @@ def prepare(raw, analysis, config, warn=None):
 
     warn = warn or ConversionReport().warn
     data = read_config(config, config_schema)
-    ignore_unknown(data, {"schema", "language", "render"}, "", warn)
+    ignore_unknown(data, {"schema", "language", "render", "recognition"}, "", warn)
     language = data.get("language", "und")
     if not isinstance(language, str) or not re.fullmatch("[a-zA-Z]{2,8}(-[a-zA-Z0-9]+)*", language):
         setting_warning(warn, "language", language, "Invalid language tag", "use und")
@@ -44,6 +45,12 @@ def prepare(raw, analysis, config, warn=None):
         setting_warning(warn, "render.overrides", rows, "Expected array", "ignore overrides")
         rows = []
     settings = Settings(analysis["body_height_pt"], language, default, warn)
+    recognition = data.get("recognition", {})
+    if not isinstance(recognition, dict):
+        raise ValueError("recognition must be a table")
+    ignore_unknown(recognition, {"math", "diagrams"}, "recognition.", warn)
+    features = {key: recognition.get(key, True) for key in ("math", "diagrams")}
+    settings.profile = ReflowProfile(**features)
     for index, entry in enumerate(rows, 1):
         settings.add(entry, f"render.overrides[{index}]", raw.pages)
     return settings
@@ -53,7 +60,7 @@ id = "generic"
 api_version = 2
 
 
-def compile(context):
+def compile(context, *, profile=None):
     from ...domain import ConversionReport
     from ...processing import compose
     from ...reconstruction import reconstruct
@@ -62,10 +69,18 @@ def compile(context):
     report = ConversionReport()
     raw = context.raw_document
     rules = prepare(raw, context.analysis, context.config, context.warn)
-    raw = reconstruct(raw, rules.body_height, report)
+    if profile is None:
+        profile = rules.profile
+    else:
+        from dataclasses import replace
+        profile = replace(profile, math=profile.math and rules.profile.math,
+                          diagrams=profile.diagrams and rules.profile.diagrams)
+    report.records.append(dict(kind="recognition", math=profile.math, diagrams=profile.diagrams,
+                               edition=profile.prepare_page is not None))
+    raw = reconstruct(raw, rules.body_height, report, profile)
     doc = compose(raw, rules, report)
     rules.match_crops(doc, raw)
-    result = compile_document(doc, raw, context.render, rules.resolution, report, context.jobs)
+    result = compile_document(doc, raw, context.render, rules.resolution, report, context.jobs, math=profile.math)
     rules.report_unused()
     result.records.extend(report.records)
     result.diagnostics.extend(report.findings)

@@ -3,7 +3,7 @@
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-from ...api import Rect, Source, WarningHandler, setting_warning
+from ...api import ReflowProfile, Rect, Source, WarningHandler, setting_warning
 
 # Less than one analysis pixel. Never choose a nearest neighbour among several hits.
 EDGE_TOLERANCE_PT = 0.25
@@ -43,6 +43,8 @@ class Settings:
     overrides: dict = field(default_factory=dict)
     matched: dict = field(default_factory=dict)
     used: set = field(default_factory=set)
+
+    profile: ReflowProfile = ReflowProfile()
 
     def add(self, entry, path, pages):
         def reject(field, value, reason):

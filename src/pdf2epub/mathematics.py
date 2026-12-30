@@ -1,12 +1,12 @@
 """Small inline expressions from font-backed tokens. Never infer a new operator."""
 
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from html import escape
 from itertools import groupby
 import re
 from unicodedata import combining, lookup
 
-from .domain import GlyphStyle, Rect
+from .domain import OPERATORS, PRIMES, Token
 
 
 def blackboard(letter):
@@ -18,32 +18,7 @@ def blackboard(letter):
     return letter
 
 
-OPERATORS = "⁝∆⋄⋆∗∼≡≤≥≠≢≇↦⟼⊂⊃∈∉∩∪→⟶←⇒⟹↔×÷⊥⊤¬∘⊕⊗∧∨∣≅◦⟨⟩"
-PRIMES = "′″‴"
 PARTS = re.compile(r"[^\W\d_]+|\d+|.", re.DOTALL)
-
-
-@dataclass(frozen=True)
-class Token:
-    value: str
-    gap: str = ""
-    style: GlyphStyle | None = None
-    script: str = ""
-    accent: bool | str = False
-    box: Rect | None = None
-    gap_em: float = 0
-    fraction: tuple[str, str] | None = None
-    above: str = ""
-
-    @property
-    def special(self):
-        return self.fraction or self.accent or (self.style and self.style.family in ("math", "ams")) \
-            or self.value in OPERATORS + PRIMES
-
-    @property
-    def eligible(self):
-        return (self.special or self.value.isdecimal() or self.value in "():+−-=[]{},<>/."
-                or (len(self.value) == 1 and self.value.isupper()))
 
 
 def glyph(char, style):
@@ -76,6 +51,12 @@ def fragments(words):
             continue
         distance = measured_gap(previous, piece)
         previous = piece
+        if piece.expression:
+            # A declared expression already establishes the role of each
+            # identifier, including lowercase letters without font evidence.
+            for i, token in enumerate(piece.expression):
+                yield replace(token, gap=token.gap if i else gap, explicit=True)
+            continue
         if piece.above:
             yield Token(text, gap, box=piece.box, above=piece.above)
             continue
@@ -87,10 +68,6 @@ def fragments(words):
             return styles[i], i if i in piece.overlines else None
         for (style, accent), indices in groupby(range(len(text)), key):
             segment = "".join(glyph(text[i], style) for i in indices)
-            # A symbol-font mapsto stem can be decoded as a digit. Require
-            # the complete arrow in one symbol run, never a standalone seven.
-            if style and style.family == "math" and re.search(r"symbols|cmsy", style.font, re.I):
-                segment = segment.replace("7−→", "⟼").replace("7→", "↦")
             for value in PARTS.findall(segment):
                 yield Token(value, gap, style, script, accent is not None, piece.box, distance)
                 gap, distance = "", 0
@@ -125,17 +102,28 @@ def tokens(words):
 
 def mark_text(part):
     if part.above:
-        return f"[{part.above}]"
+        return f"[{part.above},{part.below}]" if part.below else f"[{part.above}]"
     if not part.accent:
         return ""
     return "̅" if part.accent is True else part.accent
 
 
 def atom(part):
+    if part.children:
+        base = math_row(part.children)
+        if not base or not part.accent:
+            raise ValueError("Expected an accented expression")
+        mark = "~" if part.accent == "̃" else MARKS.get(mark_text(part), mark_text(part))
+        return f'<mover accent="true">{base}<mo stretchy="true">{escape(mark)}</mo></mover>'
+
     if part.above:
         label = f"<mi>{escape(part.above)}</mi>"
         if part.above[1:].isdecimal():
             label = f"<msub><mi>{escape(part.above[0])}</mi><mn>{part.above[1:]}</mn></msub>"
+        if part.below:
+            return (f'<munderover accent="false" accentunder="false">'
+                    f'<mo stretchy="false">{escape(part.value)}</mo>'
+                    f'<mi>{escape(part.below)}</mi>{label}</munderover>')
         return f'<mover accent="false"><mo stretchy="false">{escape(part.value)}</mo>{label}</mover>'
     if part.fraction:
         top, bottom = part.fraction
@@ -163,7 +151,9 @@ def atom(part):
     if part.accent:
         mark = mark_text(part)
         if mark == "̂" and len(value) == 1:
-            fixed = ' stretchy="false"'
+            # Non-stretching spacing circumflex glyphs carry their own ascent.
+            return (f'<mover accent="true">{node}'
+                    '<mo stretchy="true" style="font-size:65%">^</mo></mover>')
         node = f'<mover accent="true">{node}<mo{fixed}>{escape(MARKS.get(mark, mark))}</mo></mover>'
     return node
 
@@ -194,7 +184,7 @@ def stacked(first, second):
             and (a.bottom <= b.top or b.bottom <= a.top))
 
 
-def mathml(items):
+def math_row(items):
     """Use observed gaps for adjacent identifiers. Operators keep native spacing."""
     items = list(items)
     nodes = []
@@ -216,9 +206,17 @@ def mathml(items):
         nodes.append(node)
     if not nodes:
         return None
+    return "<mrow>" + "".join(nodes) + "</mrow>"
+
+
+def mathml(items):
+    items = tuple(items)
+    row = math_row(items)
+    if not row:
+        return None
     alt = "".join(t.gap + t.value + mark_text(t) for t in items).strip()
     return ('<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline" '
-            f'alttext="{escape(alt)}"><mrow>{"".join(nodes)}</mrow></math>')
+            f'alttext="{escape(alt)}">{row}</math>')
 
 
 def formula(items):
@@ -279,17 +277,12 @@ def plain(items, body):
 
 def render_inline(words, body="serif", allow_math=True):
     """Each word supplies its original leading space, fragment and script position."""
-    items = list(tokens(words))
     if not allow_math:
-        return "".join(plain(items, body))
+        return "".join(plain(fragments(words), body))
+    items = list(tokens(words))
     result, pending = [], []
     def mathematical(index):
         t = items[index]
-        if t.value == "–":
-            if any(item.value == "⁝" for item in items) and any(item.value == "⟼" for item in items):
-                return True
-            return (0 < index < len(items)-1 and items[index-1].value in ("(", "⟼", "↦")
-                    and items[index+1].value in ("×", "◦", "∘", ","))
         if t.value in FUNCTIONS:
             return (index + 1 < len(items) and bool(items[index+1].special)
                     and index > 0 and (items[index-1].value in ("=", "+", "−", "(")

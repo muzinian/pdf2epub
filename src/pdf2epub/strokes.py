@@ -106,7 +106,7 @@ def numeric_fraction(line, bar):
     return replace(line, fragments=line.fragments[:indices[0]]+(word,)+line.fragments[indices[-1]+1:])
 
 
-def apply_strokes(page, report):
+def apply_strokes(page, report, *, math=True):
     if not page.strokes or page.rotation:
         return page
     lines = list(page.lines)
@@ -115,6 +115,8 @@ def apply_strokes(page, report):
         if index is not None and not lines[index].terminal:
             lines[index] = replace(lines[index], terminal=box)
             report.records.append(dict(kind="end_mark", page=page.number, line=index, symbol="□"))
+    if not math:
+        return replace(page, lines=tuple(lines))
     for bar in page.strokes:
         if bar.bottom-bar.top > .03 or any(b.overlaps(bar) for b in page.graphics):
             continue

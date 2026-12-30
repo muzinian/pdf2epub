@@ -16,13 +16,17 @@ def markup(*parts):
 
 
 class EvidenceTests(unittest.TestCase):
-    def test_mapping_stem_requires_symbol_face_and_arrow_in_same_run(self):
-        for arrow, value in (("7→", "↦"), ("7−→", "⟼")):
-            self.assertIn(value, markup(piece("u"), piece(arrow, 17), piece("v", 25)))
-            ordinary = GlyphStyle("Digits", 10, "serif")
-            number = replace(piece(arrow, 17), styles=(ordinary,)*len(arrow))
-            self.assertIn("<mn>7</mn>", markup(piece("u"), number, piece("v", 25)))
-        self.assertIn("<mn>7</mn>", markup(piece("7"), piece("→", 20), piece("w", 30)))
+    def test_digit_is_not_an_arrow_stem_even_in_symbol_fonts(self):
+        for name in ("Example Math Symbols", "CMSY10", "Digits"):
+            face = GlyphStyle(name, 10, "math" if name != "Digits" else "serif")
+            for text in ("7→8", "7−→8", "17→3"):
+                for segments in ((text,), tuple(text)):
+                    parts = [replace(piece(v, 10+6*i), styles=(face,)*len(v))
+                             for i,v in enumerate(segments)]
+                    result = markup(*parts)
+                    self.assertNotIn("↦", result)
+                    self.assertNotIn("⟼", result)
+                    self.assertIn("7", result)
 
     def test_negation_requires_overlaid_glyphs(self):
         for op, result in (("=", "≠"), ("≡", "≢"), ("≅", "≇")):
@@ -31,7 +35,7 @@ class EvidenceTests(unittest.TestCase):
             self.assertNotIn(result, markup(parts[0], piece("̸", 12), *parts[2:]))
 
     def test_single_hat_and_sans_identifier(self):
-        self.assertIn('stretchy="false">ˆ', markup(piece("û")))
+        self.assertIn('stretchy="true" style="font-size:65%">^', markup(piece("û")))
         face = GlyphStyle("Sans", 10, "sans")
         name = replace(piece("K"), styles=(face,))
         result = markup(name, piece("=", 20), piece("K", 30))

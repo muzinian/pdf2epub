@@ -66,3 +66,5 @@ python3 -B -m unittest discover -s tests
 | Calibre 9.18.0 | 使用随附的 Poppler、calibre-debug 内的 Pillow、Pygments 和可选的 Calibre 检查器，默认目录为 `/Applications/calibre.app/Contents`，可设置 `CALIBRE_CONTENTS` |
 
 程序不会安装软件。Calibre 校验使用工作目录内的独立配置。不同版本的 Poppler、压缩库和词典可能改变排版、图像字节或断词结果。
+
+通用转换可以在配置的 `[recognition]` 表里分别关闭 `math` 或 `diagrams`。外部插件可用 `ReflowProfile` 在重排前提供校正。详见[识别范围与专版边界](docs/REFLOW.md#识别范围与专版边界)。

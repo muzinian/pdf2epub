@@ -1,6 +1,6 @@
 """Bind every book to the exact inputs used by its effective compiler."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -32,10 +32,13 @@ class Compiler:
         self.render = render
 
     @cached_property
-    def generic_inputs(self):
+    def scanned(self):
         with TemporaryDirectory(dir=self.folder) as temp:
-            scanned = pdf.scan_graphics(self.raw, self.source, Path(temp), self.jobs, self.configs.report)
-        return self.context(self.generic, scanned)
+            return pdf.scan_graphics(self.raw, self.source, Path(temp), self.jobs, self.configs.report)
+
+    @cached_property
+    def generic_inputs(self):
+        return self.context(self.generic, self.scanned)
 
     def prepare(self, plugin):
         if plugin is self.generic:
@@ -47,13 +50,23 @@ class Compiler:
         settings = ConfigContext(raw_document=document, analysis=stats, render=self.render)
         path, data = self.configs.load(plugin, settings)
         external = plugin is not self.generic
-        return CompileContext(
+        def reflow(*, profile=None):
+            if profile is None:
+                return self.compile_generic()
+            # Use the same edition settings snapshot, even if the file changed
+            # while the shared graphics scan was running.
+            inputs = replace(context, raw_document=self.scanned, analysis=analyze(self.scanned),
+                             compile_generic=None)
+            return self.generic.compile(inputs, profile=profile)
+
+        context = CompileContext(
             raw_document=document, analysis=stats, config=data, render=self.render,
             source=self.source, scratch=self.folder, jobs=self.jobs,
-            compile_generic=self.compile_generic if external else None,
+            compile_generic=reflow if external else None,
             images=ImageProcessor(self.folder, self.render, self.source),
             warn=config_warnings(plugin, path, self.configs.report),
         )
+        return context
 
     def compile_generic(self):
         return self.generic.compile(self.generic_inputs)

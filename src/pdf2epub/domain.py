@@ -60,6 +60,37 @@ class GlyphStyle:
     italic: bool = False
 
 
+OPERATORS = "⁝∆⋄⋆∗∼≡≤≥≠≢≇↠↣⇉⇇↦⟼⊂⊃∈∉∩∪→⟶←⇒⟹↔×÷⊥⊤¬∘⊕⊗∧∨∣≅◦⟨⟩"
+PRIMES = "′″‴"
+
+
+@dataclass(frozen=True)
+class Token:
+    value: str
+    gap: str = ""
+    style: GlyphStyle | None = None
+    script: str = ""
+    accent: bool | str = False
+    box: Rect | None = None
+    gap_em: float = 0
+    fraction: tuple[str, str] | None = None
+    above: str = ""
+    below: str = ""
+    children: tuple["Token", ...] = ()
+    explicit: bool = False
+
+    @property
+    def special(self):
+        return (self.explicit or self.fraction or self.accent or self.above
+                or (self.style and self.style.family in ("math", "ams"))
+                or self.value in OPERATORS + PRIMES)
+
+    @property
+    def eligible(self):
+        return (self.special or self.value.isdecimal() or self.value in "():+−-=[]{},<>/."
+                or (len(self.value) == 1 and self.value.isupper()))
+
+
 @dataclass(frozen=True, slots=True)
 class TextFragment:
     text: str
@@ -76,6 +107,7 @@ class TextFragment:
     digit_stack: tuple[Rect, Rect] | None = None
     fraction: tuple[str, str] | None = None
     above: str = ""
+    expression: tuple[Token, ...] = ()
 
 
 @dataclass(frozen=True)

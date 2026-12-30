@@ -8,7 +8,8 @@ from xml.etree.ElementTree import Element
 from .mathematics import Token, mathml, render_inline
 from .checks import CheckResult, CheckStatus
 from .configuration import read_config, setting_warning, ignore_unknown
-from .domain import Diagnostic, GlyphStyle, Severity, RawDocument, Rect, Source, TextFragment
+from .reflow import ReflowProfile
+from .domain import Page, Diagnostic, GlyphStyle, Severity, RawDocument, Rect, Source, TextFragment
 from .raster_types import Crop, Images, Raster, Renderer, ScanRows
 from .publication import Compilation, LogicalDocument, Reference, Resource, Symbol
 
@@ -34,6 +35,10 @@ class Inspection(NamedTuple):
     pages: list[int]
 
 
+class GenericCompiler(Protocol):
+    def __call__(self, *, profile: ReflowProfile | None = None) -> Compilation: ...
+
+
 class WarningHandler(Protocol):
     def __call__(self, page: int | None, reason: str, **details: object) -> None: ...
 
@@ -51,7 +56,7 @@ class CompileContext:
     analysis: Analysis
     config: bytes
     render: Renderer
-    compile_generic: Callable[[], Compilation] | None
+    compile_generic: GenericCompiler | None
     # Optional batch processing for compilers with native PDF algorithms.
     source: Path
     scratch: Path
@@ -96,7 +101,7 @@ __all__ = [
     "CheckStatus",
     "ValidationPass",
     "UnsupportedLayout",
-    "RawDocument",
+    "RawDocument", "Page", "ReflowProfile", "GenericCompiler",
     "TextFragment",
     "Diagnostic",
     "Severity",

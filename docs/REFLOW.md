@@ -38,3 +38,34 @@
 - 单元测试覆盖正反例。真实书籍检查以实际 spine 和锚点重建物理页视图，逐项核对注释、目录标签、脚注往返及选定的数学表达式。字体选择、浮动和图内点击仍需在目标阅读器抽查。
 
 第二轮实施顺序和内容约束见[重排改造计划](REFLOW-PLAN.md)。
+
+## 识别范围与专版边界
+
+同一份物理扫描可以供不同的重排过程使用。扫描只保留字框、字体、笔画、箭杆和墨区。每次重排在派生页面上运行。原始行序和物理页仍供校验使用。
+
+| 位置 | 职责 |
+|---|---|
+| [reflow.py](../src/pdf2epub/reflow.py) | 每次编译的识别开关，校验专版返回的行号、合并归属、页面和墨区 |
+| [reconstruction.py](../src/pdf2epub/reconstruction.py) | 编排笔画、图形、行重组和脚注引用 |
+| [formula_rows.py](../src/pdf2epub/formula_rows.py) | 利用叠印、上下标和实际映射符号重组公式行 |
+| [figures.py](../src/pdf2epub/figures.py)、[arrow_rows.py](../src/pdf2epub/arrow_rows.py) | 根据图形边界、字框和箭杆证据分开图文并保护节点 |
+| [mathematics.py](../src/pdf2epub/mathematics.py) | 用结构化 Token 表达上下标、双侧标注、组合重音和 MathML |
+| 外部专版 | 通过原文件摘要确认版本，解释特定字体编码和已核验的公式范围、图文边界 |
+
+在使用通用配置格式的 TOML 中可增加以下可选表。两个开关默认开启。
+
+```toml
+[recognition]
+math = true
+diagrams = true
+```
+
+关闭 math 后保留文字样式，跳过公式重组和 MathML 输出。关闭 diagrams 后跳过环绕图分离、图外节点回收和箭杆转换。箭杆转公式要求两项都开启。普通裁图、脚注和段末标志仍生效。关闭识别不保证所有内容都能作为文字输出，复杂区域仍可能保留为图片。
+
+外部编译器可从 pdf2epub.api 导入 ReflowProfile，调用
+`context.compile_generic(profile=ReflowProfile(prepare_page=prepare))`。
+显式传入 profile 时使用本次专版配置快照，开关取配置和 profile 的交集。无参数调用沿用 generic 配置。独立编译器无需调用这个接口。
+
+`prepare(page, profile)` 在非旋转页有正文高度时执行，返回 Page。回调应遵守合并后的开关，保留页码、链接、行数及原行框。行合并后为被吸收行填写 absorbed_by 并清空文字和片段。只移除已经明确处理的墨区。报告中的 recognition 记录生效选项，edition_line 和 edition_graphic 记录改动位置。专版只提供文字、结构化表达式和裁图框，最终标记与资源由引擎生成。
+
+规则迁入通用引擎时应能用自制样本复现，并能区分反例。数字与箭头相邻、文字出现在图形旁边等单一信号不足以改写内容。
