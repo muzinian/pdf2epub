@@ -4,7 +4,7 @@ from dataclasses import replace
 
 from .arrow_rows import recover_arrows
 from .figures import diagram_bounds, rebuild, side_figure
-from .formula_rows import isolate_formulas, mapping_row, reassemble
+from .formula_rows import isolate_formulas, mapping_row, reassemble, recover_vectors
 from .reflow import ReflowProfile
 from .strokes import apply_strokes, terminal_box
 from .visual import contains_center, height, script, sentence_end, visual_rows
@@ -50,6 +50,8 @@ def reconstruct_page(page, scale, report, profile=ReflowProfile()):
         return page
     page = profile.prepare(page, report)
     page = apply_strokes(page, report, math=profile.math)
+    if profile.math:
+        page = recover_vectors(page, scale, report)
     page = recover_figures(page, scale, report, profile)
     labels = {i for src in page.side_figures for i in src.lines}
     lines = list(page.lines)

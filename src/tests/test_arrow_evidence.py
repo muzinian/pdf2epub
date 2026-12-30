@@ -29,3 +29,29 @@ class ArrowTests(unittest.TestCase):
                       replace(sheet, links=(Link(labels[-1].box, "#p1"),)),
                       replace(sheet, arrows=axes[:-1]+((Rect(57,27,72,27),"→"),))):
             self.assertEqual(recover(other).graphics, (box,))
+
+    def test_prefix_vector_requires_math_style_and_an_unambiguous_base(self):
+        from pdf2epub.api import render_inline
+        def markup(word):
+            return render_inline([("", word, "")])
+        self.assertIn('<mover accent="true"><mi>u</mi><mo>→</mo>', markup(piece("⃗u")))
+        self.assertNotIn("mover", markup(replace(piece("⃗u"), styles=())))
+        self.assertNotIn("mover", markup(piece("⃗uv")))
+        self.assertIn("<mi>v</mi><mo>→</mo>", markup(piece("v⃗")))
+
+    def test_over_arrow_requires_a_shaft_and_matching_ink(self):
+        bar = line(piece("−",30,13,9,8))
+        head = line(piece("→",32,13,9,9))
+        body = line(piece("Thus",3,width=23), piece("q",30,20), piece("p",36,20), piece(".",43))
+        original = page([bar, head, body])
+        shaft = Rect(30,17,41,17)
+        sheet = replace(original, arrows=((shaft,"→"),))
+        result = recover(sheet)
+        self.assertEqual([l.absorbed_by for l in result.lines], [2,2,None])
+        expr = result.lines[2].fragments[1].expression[0]
+        self.assertEqual([t.value for t in expr.children], ["q","p"])
+        self.assertEqual(expr.accent, "⃗")
+        for other in (original, replace(sheet, arrows=((shaft,"←"),)),
+                      replace(sheet, links=(Link(head.box,"#p1"),)),
+                      replace(sheet, lines=(bar, head, replace(body, group=3)))):
+            self.assertFalse(any(w.expression for l in recover(other).lines for w in l.fragments))

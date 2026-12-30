@@ -43,7 +43,7 @@ def measured_gap(previous, piece):
     return gap if .05 <= gap <= .65 else 0
 
 
-def fragments(words):
+def fragments(words, *, vector_prefix=False):
     previous = None
     for gap, piece, script in words:
         text = piece.text[:-1] if piece.join_hyphen else piece.text
@@ -51,6 +51,13 @@ def fragments(words):
             continue
         distance = measured_gap(previous, piece)
         previous = piece
+        if vector_prefix and "⃗" in text and piece.styles:
+            # A combining arrow extracted before a single math letter can
+            # only bind forward if no preceding base is available.
+            text = re.sub(r"(?<!\w)⃗([^\W\d_])(?!\w)",
+                          lambda m: m[1]+"⃗" if all(
+                              s and s.family == "math" for s in piece.styles[m.start():m.end()]
+                          ) else m[0], text)
         if piece.expression:
             # A declared expression already establishes the role of each
             # identifier, including lowercase letters without font evidence.
@@ -75,7 +82,7 @@ def fragments(words):
 
 def tokens(words):
     pending = None
-    for part in fragments(words):
+    for part in fragments(words, vector_prefix=True):
         if pending and pending.value == "̸" and part.value in ("=", "≡", "≅"):
             a, b = pending.box, part.box
             if (a == b or (abs(a.left-b.left) < .2 and a.top < b.bottom and b.top < a.bottom)):

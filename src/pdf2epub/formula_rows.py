@@ -4,10 +4,10 @@ from dataclasses import replace
 from itertools import chain
 import re
 
-from .domain import Rect, TextFragment
+from .domain import Rect, TextFragment, Token
 from .figures import rebuild, within
 from .mathematics import fragments
-from .visual import envelope, height, risk, script
+from .visual import envelope, height, risk, script, visual_rows
 
 
 def overlay(first, second, scale):
@@ -186,3 +186,68 @@ def mapping_row(page, ids, scale):
         result.append(w)
     if mapped:
         return result
+
+
+def vector_base(line, mark, axis, scale):
+    """Find the complete base below a horizontal arrow, excluding diagram labels."""
+    if line.mono or line.terminal or line.math_crop or line.absorbed_by is not None:
+        return
+    parts = [w for w in line.fragments if w.box.left < mark.right and mark.left < w.box.right]
+    if not parts or len(parts) == len(line.fragments):
+        return
+    if not all(w.text.isalpha() and w.styles and all(s and s.family == "math" for s in w.styles)
+               and not (w.expression or w.inline_crop or w.overlines or w.fraction or w.above)
+               for w in parts):
+        return
+    base = envelope(w.box for w in parts)
+    if (max(abs(base.left-mark.left), abs(base.right-mark.right)) > .1*scale
+            or not .04*scale < base.top-axis < .45*scale
+            or not .4*scale < height(base) < 1.1*scale
+            or any(not -.05*scale <= b.box.left-a.box.right <= .18*scale
+                   for a,b in zip(parts,parts[1:]))):
+        return
+    return parts, base
+
+
+def recover_vectors(page, scale, report):
+    """Recover an extension and a head printed over the same math run."""
+    if not page.arrows or not any(l.text == "−" for l in page.lines):
+        return page
+    lines = list(page.lines)
+    for ids in visual_rows(lines):
+        if len(ids) != 2:
+            continue
+        left, right = (lines[i] for i in ids)
+        if ((left.text, right.text) != ("−", "→") or left.group != right.group
+                or any(l.mono or len(l.fragments) != 1 for l in (left, right))):
+            continue
+        a, b = left.box, right.box
+        if not (a.left < b.left < a.right < b.right and abs(a.top-b.top) < .06*scale):
+            continue
+        mark = envelope((a,b))
+        axes = [s.top for s,d in page.arrows if d == "→" and mark.top < s.top < mark.bottom
+                and max(abs(s.left-mark.left),abs(s.right-mark.right)) < .1*scale]
+        if len(axes) != 1:
+            continue
+        matches = [(i, hit) for i,l in enumerate(lines) if l.group == left.group
+                   and (hit := vector_base(l, mark, axes[0], scale))]
+        if len(matches) != 1:
+            continue
+        owner, (parts, base) = matches[0]
+        area = envelope((mark, base))
+        if any(g.overlaps(area) for g in page.graphics) or any(a.box.overlaps(area) for a in page.links):
+            continue
+        line = lines[owner]
+        start = line.fragments.index(parts[0])
+        if tuple(parts) != line.fragments[start:start+len(parts)]:
+            continue
+        value = "".join(w.text for w in parts)
+        children = tuple(Token(w.text, style=w.styles[0]) for w in parts)
+        token = Token(value, accent="⃗", children=children)
+        word = TextFragment(value, base, parts[0].order, styles=(None,)*len(value), expression=(token,))
+        words = line.fragments[:start] + (word,) + line.fragments[start+len(parts):]
+        lines[owner] = replace(line, text=" ".join(w.text for w in words), fragments=words)
+        for i in ids:
+            lines[i] = replace(lines[i], fragments=(), text="", absorbed_by=owner)
+        report.records.append(dict(kind="vector_accent", page=page.number, lines=ids, base=owner))
+    return replace(page, lines=tuple(lines))
