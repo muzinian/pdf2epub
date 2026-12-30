@@ -196,7 +196,9 @@ def row_block(page, ids, contents, titles):
         end_mark = lines[0].text[-1]
     if (len(lines) == 2 and not contents and lines[-1].text in ("△", "□", "∎", "◻")
             and sentence_end(lines[0])
-            and lines[1].box.left > page.bounds.right * .72
+            and (lines[1].box.left > page.bounds.right * .72 or any(
+                f.box.top < lines[1].box.top < f.box.bottom and 0 < f.box.left-lines[1].box.right < 2*height(lines[0].box)
+                for f in page.side_figures))
             and lines[1].box.left - lines[0].box.right > height(lines[0].box)
             and not any(a.box.overlaps(lines[1].box) for a in page.links)):
         end_mark = lines[1].text

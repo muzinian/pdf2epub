@@ -22,35 +22,42 @@ def within(box, area):
 def side_figure(page, rect, scale):
     """Require a compact diagram, separate labels and a sustained prose column."""
     width = page.bounds.right
-    if not (rect.left > .55 * width and 1.5 * scale < height(rect) < .3 * page.bounds.bottom
+    on_left = rect.right < .45 * width
+    if not ((on_left or rect.left > .55 * width) and 1.5 * scale < height(rect) < .3 * page.bounds.bottom
             and 1.5 * scale < rect.right - rect.left < .4 * width):
         return
     band = Rect(rect.left - scale, rect.top - scale, rect.right + scale, rect.bottom + scale)
-    labels, ids, body = [], [], {}
+    labels, ids, body, moved = [], [], {}, []
     for i, line in enumerate(page.lines):
         if not (rect.top - .5*scale < (line.box.top+line.box.bottom)/2 < rect.bottom + .5*scale):
             continue
         if line.mono or not line.fragments or line.terminal or line.math_crop:
             return
-        left = tuple(w for w in line.fragments if w.box.right < band.left)
-        right = line.fragments[len(left):]
-        if line.fragments[:len(left)] != left or any(
-                not within(w.box, band) or len(w.text) > 4 for w in right):
+        def outside(w):
+            return w.box.left > band.right if on_left else w.box.right < band.left
+        prose = tuple(w for w in line.fragments if outside(w))
+        marks = tuple(w for w in line.fragments if not outside(w))
+        if any(not within(w.box, band) or len(w.text) > 4 for w in marks):
             return
-        labels.extend(right)
-        if left:
-            if len(left) < 4 or left[-1].box.right-left[0].box.left < .4*width:
-                return
-            body[i] = rebuild(line, left)
+        labels.extend(marks)
+        if prose:
+            body[i] = rebuild(line, prose) if marks else line
+            moved.extend(marks)
         else:
             ids.append(i)
     if len(ids) < 2 or len(body) < 3 or len(labels) < 3:
         return
-    ordered = sorted(body.values(), key=lambda l: l.box.top)
-    if any(not .5*scale < b.box.top-a.box.top < 1.6*scale for a,b in zip(ordered, ordered[1:])):
+    rows = visual_rows(list(body.values()))
+    ordered = list(body.values())
+    boxes = [envelope(ordered[i].box for i in row) for row in rows]
+    if (sum(b.right-b.left >= .3*width for b in boxes) < 3
+            or sum(bool(re.search(r"[^\W\d_]{3,}", l.text)) for l in ordered) < 3
+            or any(not .45*scale < b.top-a.top < 1.65*scale for a,b in zip(boxes, boxes[1:]))):
         return
     box = envelope([rect, *(w.box for w in labels)])
-    if box.left - max(l.box.right for l in body.values()) < .5 * scale:
+    gutter = (min(b.left for b in boxes) - box.right if on_left else
+              box.left - max(b.right for b in boxes))
+    if gutter < .5 * scale:
         return
     crop = Rect(box.left-1, box.top-1, box.right+1, box.bottom+1)
     if (not within(crop, page.bounds) or any(a.box.overlaps(crop) for a in page.links)
@@ -62,7 +69,6 @@ def side_figure(page, rect, scale):
     for i, line in body.items():
         lines[i] = line
     # Keep labels in the crop only, including any appended to a prose line.
-    moved = [w for i in body for w in page.lines[i].fragments[len(body[i].fragments):]]
     lines[ids[0]] = rebuild(lines[ids[0]], (*lines[ids[0]].fragments, *moved))
     source = Source(page.number, crop, tuple(ids))
     return replace(page, lines=tuple(lines), graphics=tuple(b for b in page.graphics if b != rect),
@@ -170,6 +176,35 @@ def reassemble(page, ids):
         return rebuild(reference, output), resolved
 
 
+def diagram_bounds(page, rect, scale, hidden):
+    """Include compact node labels just beyond the end of a shaft."""
+    if height(rect) < 1.5*scale or rect.right-rect.left < scale:
+        return rect
+    labels = []
+    for i, line in enumerate(page.lines):
+        b = line.box
+        if (i in hidden or line.mono or not line.fragments or line.absorbed_by is not None
+                or b.right-b.left > 5*scale or height(b) > 1.25*scale
+                or not rect.left-.5*scale < (b.left+b.right)/2 < rect.right+.5*scale
+                or not -.15*scale <= max(rect.top-b.bottom, b.top-rect.bottom) <= .45*scale
+                or re.search(r"[^\W\d_]{3,}|[=;!?]", line.text)
+                or not any(s and s.family in ("math", "ams") for w in line.fragments for s in w.styles)):
+            continue
+        if any(s.left == s.right and b.left <= s.left <= b.right
+               and (0 <= s.top-b.bottom < .85*scale or 0 <= b.top-s.bottom < .85*scale)
+               and within(s,rect) for s in page.strokes):
+            labels.append(i)
+    if not labels:
+        return rect
+    grown = envelope([rect, *(page.lines[i].box for i in labels)])
+    if (any(b != rect and grown.overlaps(b) for b in page.graphics)
+            or any(grown.overlaps(a.box) for a in page.links)
+            or any(grown.overlaps(l.box) and i not in labels and not rect.overlaps(l.box)
+                   for i, l in enumerate(page.lines))):
+        return rect
+    return grown
+
+
 def reconstruct_page(page, scale, report):
     if not scale or page.rotation:
         return page
@@ -180,6 +215,13 @@ def reconstruct_page(page, scale, report):
             report.records.append(dict(kind="side_figure", page=page.number,
                                        lines=page.side_figures[-1].lines, bounds=vars(page.side_figures[-1].box)))
     labels = {i for src in page.side_figures for i in src.lines}
+    graphics = []
+    for rect in page.graphics:
+        grown = diagram_bounds(page, rect, scale, labels)
+        if grown != rect:
+            report.records.append(dict(kind="diagram_labels", page=page.number, bounds=vars(grown)))
+        graphics.append(grown)
+    page = replace(page, graphics=tuple(graphics))
     lines = list(page.lines)
     for ids in visual_rows(page.lines):
         if labels.intersection(ids):

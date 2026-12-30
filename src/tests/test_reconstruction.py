@@ -186,3 +186,26 @@ class RecoveryTests(unittest.TestCase):
             body, _, _ = build(fixed)
             self.assertIn(expected,"".join(body.find(".//{*}math").itertext()))
             self.assertIsNone(body.find(".//{*}figure"))
+
+    def test_left_diagram_keeps_prose_and_its_continuation(self):
+        lines = [line(piece("Read this line",100,y,width=165)) for y in (40,52,64)]
+        lines += [line(piece("and this one.",20,76,width=240)),
+                  line(piece("P",20,43)),line(piece("Q",52,53)),line(piece("R",68,64))]
+        original = page(lines,graphics=(Rect(22,44,74,69),))
+        fixed = reconstruct_page(original,10,ConversionReport())
+        body, _, _ = build(fixed)
+        self.assertEqual(len(fixed.side_figures),1)
+        self.assertIn("line and this one.","".join(body[1].itertext()))
+        self.assertTrue(body[2].tag.endswith("}figure"))
+
+    def test_diagram_node_requires_endpoint_and_clear_label(self):
+        box = Rect(70,32,160,80)
+        sheet = page([line(piece("D",91,20))],graphics=(box,))
+        self.assertEqual(reconstruct_page(sheet,10,ConversionReport()).graphics,(box,))
+        sheet = replace(sheet,strokes=(Rect(94,34,94,60),))
+        fixed = reconstruct_page(sheet,10,ConversionReport())
+        self.assertEqual(fixed.graphics[0].top,20)
+        body, _, _ = build(fixed)
+        self.assertNotIn("D","".join(body.itertext()))
+        protected = replace(sheet,links=(Link(sheet.lines[0].box,"#p1"),))
+        self.assertEqual(reconstruct_page(protected,10,ConversionReport()).graphics,(box,))

@@ -133,6 +133,10 @@ def continuous(page, previous, block, edges=None, starts=()):
         return False
     if block.role == "epigraph":
         return True
+    if (first.box.left < last.box.left-2*step and not note_number(first)
+            and any(f.box.right < last.box.left and f.box.top < last.box.bottom
+                    and last.box.top < f.box.bottom <= first.box.bottom for f in page.side_figures)):
+        return not separate_links(page, last, first)
     if abs(first.box.left - last.box.left) >= step * 2 or note_number(first):
         return False
     if (page.side_figures and last.text.endswith((".", "!", "?"))
