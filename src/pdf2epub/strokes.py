@@ -1,0 +1,113 @@
+"""Independent short stroke evidence for vector accents and end marks."""
+
+from dataclasses import replace
+import json
+import os
+import subprocess
+
+from .domain import Rect
+from .tools import ROOT
+
+
+def with_strokes(raw, source, work, report):
+    env = dict(os.environ, CLANG_MODULE_CACHE_PATH=str(work / "modules"))
+    try:
+        data = subprocess.check_output(["swift", ROOT / "native/strokes.swift", source],
+                                       env=env, stderr=subprocess.PIPE)
+        pages = tuple(replace(p, strokes=tuple(Rect(*coords) for coords in rows))
+                      for p, rows in zip(raw.pages, json.loads(data), strict=True))
+        return replace(raw, pages=pages)
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        report.warn(None, str(exc), code="strokes.unavailable", degraded=True,
+                    action="retain raster evidence and review math accents")
+        return raw
+
+
+def square(box, strokes):
+    """Require four actual sides, not just a square bounding rectangle."""
+    sides = [s for s in strokes if box.left <= s.left and s.right <= box.right
+             and box.top <= s.top and s.bottom <= box.bottom]
+    vertical = sorted((s for s in sides if s.right-s.left < .03), key=lambda s: s.left)
+    horizontal = sorted((s for s in sides if s.bottom-s.top < .03), key=lambda s: s.top)
+    if len(vertical) != 2 or len(horizontal) != 2:
+        return
+    left, right = vertical
+    top, bottom = horizontal
+    w, h = right.left-left.left, bottom.top-top.top
+    if not (3 < w < 18 and .85*h <= w <= 1.15*h):
+        return
+    if any(abs(v.top-top.top) > .6 or abs(v.bottom-bottom.top) > .6 for v in vertical):
+        return
+    if any(abs(b.left-left.left) > .6 or abs(b.right-right.left) > .6 for b in horizontal):
+        return
+    return Rect(left.left, top.top, right.left, bottom.top)
+
+
+def terminal_box(page, box):
+    mark = square(box, page.strokes)
+    if not mark or mark.left < .72*page.bounds.right or any(a.box.overlaps(box) for a in page.links):
+        return
+    mid = (mark.top + mark.bottom)/2
+    row = [i for i, line in enumerate(page.lines) if line.box.top < mid < line.box.bottom]
+    if len(row) != 1:
+        return
+    line = page.lines[row[0]]
+    scale = line.box.bottom-line.box.top
+    if (line.box.right < mark.left and line.text.rstrip().endswith((".", "!", "?", "。"))
+            and not line.mono and .3*scale < mark.bottom-mark.top < .95*scale):
+        return row[0]
+
+
+def accent_index(word, line, bar):
+    """Match a single glyph by its centre, including punctuation attached by Poppler."""
+    h = line.box.bottom-line.box.top
+    if not (word.text and -.12*h <= bar.top-word.box.top <= .30*h):
+        return
+    width = bar.right-bar.left
+    if not .19*h < width < .95*h:
+        return
+    step = (word.box.right-word.box.left)/len(word.text)
+    matches = [i for i, c in enumerate(word.text)
+               if c.isalnum() and bar.left <= word.box.left+step*(i+.5) <= bar.right]
+    if len(matches) == 1 and .55*step <= width <= 1.65*step:
+        i = matches[0]
+        if word.text[i].isdigit() or (word.styles and word.styles[i] and word.styles[i].family == "math"):
+            return i
+
+
+def apply_strokes(page, report):
+    if not page.strokes or page.rotation:
+        return page
+    lines = list(page.lines)
+    for box in page.graphics:
+        index = terminal_box(page, box)
+        if index is not None and not lines[index].terminal:
+            lines[index] = replace(lines[index], terminal=box)
+            report.records.append(dict(kind="end_mark", page=page.number, line=index, symbol="□"))
+    for bar in page.strokes:
+        if bar.bottom-bar.top > .03 or any(b.overlaps(bar) for b in page.graphics):
+            continue
+        hits = []
+        uncertain = set()
+        for i, line in enumerate(lines):
+            if line.mono or not line.box.top-2 <= bar.top <= line.box.bottom:
+                continue
+            for j, word in enumerate(line.fragments):
+                if word.box.left < bar.right and word.box.right > bar.left:
+                    k = accent_index(word, line, bar)
+                    if k is not None:
+                        hits.append((i,j,k))
+                    elif (0 < bar.top-word.box.top < .25*(line.box.bottom-line.box.top)
+                          and any(s and s.family in ("ams", "math") for s in word.styles)
+                          and word.box.left <= (bar.left+bar.right)/2 <= word.box.right):
+                        uncertain.add(i)
+        if len(hits) != 1:
+            for i in uncertain.union(i for i, _, _ in hits):
+                lines[i] = replace(lines[i], math_crop=True)
+            continue
+        i, j, k = hits[0]
+        words = list(lines[i].fragments)
+        words[j] = replace(words[j], overlines=(*words[j].overlines, k))
+        lines[i] = replace(lines[i], fragments=tuple(words))
+        report.records.append(dict(kind="overline", page=page.number, line=i, word=j, offset=k))
+    return replace(page, lines=tuple(lines))

@@ -34,7 +34,7 @@ class Compiler:
     @cached_property
     def generic_inputs(self):
         with TemporaryDirectory(dir=self.folder) as temp:
-            scanned = pdf.scan_graphics(self.raw, self.source, Path(temp), self.jobs)
+            scanned = pdf.scan_graphics(self.raw, self.source, Path(temp), self.jobs, self.configs.report)
         return self.context(self.generic, scanned)
 
     def prepare(self, plugin):

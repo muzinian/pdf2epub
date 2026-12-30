@@ -12,6 +12,8 @@ from urllib.parse import urlsplit
 from .domain import Line, Link, Page, RawDocument, Rect, TextFragment
 from .imaging import compile_helper, font_environment, graphics, pure_white
 from .tools import ROOT, TOOLS
+from .strokes import apply_strokes, with_strokes
+from .typography import with_typography
 
 
 def safe_url(url):
@@ -105,7 +107,9 @@ def extract(source, work, jobs, report):
     return RawDocument(info["title"].strip() or source.stem, info["author"], tuple(pages), outline)
 
 
-def scan_graphics(raw, source, work, jobs):
+def scan_graphics(raw, source, work, jobs, report):
+    raw = with_typography(raw, source, work, report)
+    raw = with_strokes(raw, source, work, report)
     compile_helper(work)
     (work / "pages").mkdir(exist_ok=True)
 
@@ -117,4 +121,4 @@ def scan_graphics(raw, source, work, jobs):
         return replace(page, graphics=tuple(graphics(work, source, page)))
 
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        return replace(raw, pages=tuple(pool.map(scan, raw.pages)))
+        return replace(raw, pages=tuple(apply_strokes(p, report) for p in pool.map(scan, raw.pages)))

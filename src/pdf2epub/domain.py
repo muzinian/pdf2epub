@@ -52,6 +52,15 @@ class Rect:
 
 
 @dataclass(frozen=True, slots=True)
+class GlyphStyle:
+    font: str
+    size: float
+    family: str = ""
+    bold: bool = False
+    italic: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class TextFragment:
     text: str
     box: Rect
@@ -59,6 +68,10 @@ class TextFragment:
     font: str | None = None
     size: float | None = None
     color: str | None = None
+    italic: bool = False
+    styles: tuple[GlyphStyle | None, ...] = ()
+    overlines: tuple[int, ...] = ()
+    join_hyphen: bool = False
 
 
 @dataclass(frozen=True)
@@ -68,6 +81,8 @@ class Line:
     group: int
     mono: bool = False
     fragments: tuple[TextFragment, ...] = ()
+    terminal: Rect | None = None
+    math_crop: bool = False
 
 
 @dataclass(frozen=True)
@@ -90,6 +105,7 @@ class Page:
     graphics: tuple[Rect, ...] = ()
     interactive: bool = False
     white: bool | None = None
+    strokes: tuple[Rect, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -117,6 +133,7 @@ class Block:
     children: list["Block"] = field(default_factory=list)
     role: str = ""
     crop_bounds: Rect | None = None
+    end_mark: str = ""
 
     @property
     def crop_source(self):
@@ -173,6 +190,7 @@ class Document:
     pages: dict[int, list[Block]]
     outline: list[tuple[int, int, str]]
     labels: dict[int, str]
+    omitted_lines: dict[int, tuple[int, ...]] = field(default_factory=dict)
 
 
 class Severity(StrEnum):
