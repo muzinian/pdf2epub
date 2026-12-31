@@ -3,7 +3,9 @@
 from dataclasses import dataclass, replace
 from typing import Callable
 
-from .domain import Page
+from .domain import Page, Rect
+
+Shaft = tuple[Rect, str]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -11,6 +13,11 @@ class ReflowProfile:
     math: bool = True
     diagrams: bool = True
     prepare_page: Callable[[Page, "ReflowProfile"], Page] | None = None
+
+    # Extra evidence must be requested explicitly for this compilation.
+    pair_symbol: Callable[[Shaft, Shaft, float], str | None] | None = None
+    allow_detached: Callable[[Page, Rect, float], bool] | None = None
+    figure_regions: Callable[[Page], tuple[Rect, ...]] | None = None
 
     def __post_init__(self):
         if type(self.math) is not bool or type(self.diagrams) is not bool:

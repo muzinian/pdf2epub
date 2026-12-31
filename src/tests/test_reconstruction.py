@@ -271,10 +271,13 @@ class RecoveryTests(unittest.TestCase):
         inside = [line(piece("w",90,y)) for y in (50,70,90)]
         external = line(piece("R",73,65))
         original = page(inside+[external],graphics=(graphic,))
-        fixed = reconstruct_page(original,10,ConversionReport())
+        from pdf2epub.api import ReflowProfile
+        flags = ReflowProfile(allow_detached=lambda *_: True)
+        self.assertEqual(reconstruct_page(original,10,ConversionReport()).graphics,(graphic,))
+        fixed = reconstruct_page(original,10,ConversionReport(),flags)
         self.assertEqual(fixed.graphics[0].left,73)
         prose = page(inside+[line(piece("word",73,65))],graphics=(graphic,))
-        self.assertEqual(reconstruct_page(prose,10,ConversionReport()).graphics,(graphic,))
+        self.assertEqual(reconstruct_page(prose,10,ConversionReport(),flags).graphics,(graphic,))
 
     def test_detached_raised_reference_requires_a_jump_to_the_note(self):
         ref = piece("2",50,21,4)
@@ -292,7 +295,4 @@ class RecoveryTests(unittest.TestCase):
         sheet = page([label,baseline])
         self.assertEqual(reconstruct_page(sheet,10,ConversionReport()),sheet)
         visible = replace(sheet,arrows=((Rect(30,25,41,25),"←"),))
-        body, _, _ = build(reconstruct_page(visible,10,ConversionReport()))
-        mover = body.find('.//{*}mover')
-        self.assertEqual("".join(mover.itertext()),"←v3")
-        self.assertIsNotNone(mover.find('{*}msub'))
+        self.assertEqual(reconstruct_page(visible,10,ConversionReport()),visible)

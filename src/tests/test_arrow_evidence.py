@@ -9,8 +9,9 @@ from test_print_layout import build, page
 from test_reconstruction import line, piece
 
 
-def recover(sheet):
-    return reconstruct_page(sheet, 10, ConversionReport())
+def recover(sheet, **options):
+    from pdf2epub.api import ReflowProfile
+    return reconstruct_page(sheet, 10, ConversionReport(), ReflowProfile(**options))
 
 
 class ArrowTests(unittest.TestCase):
@@ -20,7 +21,12 @@ class ArrowTests(unittest.TestCase):
         labels = [line(piece("p",35,15,6)), line(piece("r",62,14,6)), line(piece("s",62,28,6))]
         axes = ((Rect(30,25,45,25),"→"), (Rect(56,23,72,23),"→"), (Rect(56,27,72,27),"→"))
         sheet = replace(page(nodes + labels, graphics=(box,)), arrows=axes)
-        body, _, _ = build(recover(sheet))
+        def recognize(a, b, scale):
+            if a[0].left == b[0].left and a[1] == b[1]:
+                return "⇉"
+
+        self.assertEqual(recover(sheet).graphics, (box,))
+        body, _, _ = build(recover(sheet, pair_symbol=recognize))
         pair = body.find(".//{*}munderover")
         self.assertEqual([e.text for e in pair], ["⇉","s","r"])
         self.assertEqual("".join(body.find(".//{*}math").itertext()), "U→pV⇉srW")
@@ -28,7 +34,7 @@ class ArrowTests(unittest.TestCase):
                       replace(sheet, arrows=axes[:-1]+((axes[-1][0],"←"),)),
                       replace(sheet, links=(Link(labels[-1].box, "#p1"),)),
                       replace(sheet, arrows=axes[:-1]+((Rect(57,27,72,27),"→"),))):
-            self.assertEqual(recover(other).graphics, (box,))
+            self.assertEqual(recover(other, pair_symbol=recognize).graphics, (box,))
 
     def test_prefix_vector_requires_math_style_and_an_unambiguous_base(self):
         from pdf2epub.api import render_inline

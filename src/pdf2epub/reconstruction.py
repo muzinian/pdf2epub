@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from .arrow_rows import recover_arrows
-from .figures import diagram_bounds, rebuild, side_figure
+from .figures import diagram_bounds, include_regions, rebuild, side_figure
 from .formula_rows import isolate_formulas, mapping_row, reassemble, recover_vectors
 from .reflow import ReflowProfile
 from .strokes import apply_strokes, terminal_box
@@ -27,6 +27,8 @@ def detached_reference(page, ids):
 def recover_figures(page, scale, report, profile):
     if not profile.diagrams:
         return page
+    if profile.figure_regions is not None:
+        page = include_regions(page, profile.figure_regions(page), report)
     for rect in page.graphics:
         separated = side_figure(page, rect, scale)
         if separated:
@@ -35,14 +37,15 @@ def recover_figures(page, scale, report, profile):
                                        lines=page.side_figures[-1].lines, bounds=vars(page.side_figures[-1].box)))
     labels = {i for src in page.side_figures for i in src.lines}
     if profile.math:
-        page = recover_arrows(page, scale, labels, report)
+        page = recover_arrows(page, scale, labels, report, profile.pair_symbol)
     graphics = []
     for rect in page.graphics:
-        grown = diagram_bounds(page, rect, scale, labels)
+        grown = diagram_bounds(page, rect, scale, labels, profile.allow_detached)
         if grown != rect:
             report.records.append(dict(kind="diagram_labels", page=page.number, bounds=vars(grown)))
         graphics.append(grown)
-    return replace(page, graphics=tuple(graphics))
+    page = replace(page, graphics=tuple(graphics))
+    return page
 
 
 def reconstruct_page(page, scale, report, profile=ReflowProfile()):

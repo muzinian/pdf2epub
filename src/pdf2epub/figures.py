@@ -73,29 +73,18 @@ def side_figure(page, rect, scale):
                    side_figures=page.side_figures+(source,))
 
 
-def diagram_bounds(page, rect, scale, hidden):
+def diagram_bounds(page, rect, scale, hidden, allow_detached=None):
     """Include compact node labels just beyond the end of a shaft."""
     if height(rect) < 1.5*scale or rect.right-rect.left < scale:
         return rect
     labels = []
-    # Diagonal paths may lack a separately extracted vertical stroke.
-    # Require a cluster of compact labels inside the drawing in that case.
-    interior = [l for l in page.lines if l.box.overlaps(rect) and not l.mono and l.text]
-    def label(line, *, inside=False):
-        # Evaluate each run against the drawing's scale. A multi-letter math
-        # identifier is still a node, while long prose runs must stay outside.
-        return (line.fragments and not line.mono and line.box.right-line.box.left <= 5*scale
-                and height(line.box) <= 1.25*scale and not re.search(r"[=;!?]", line.text)
-                and all(not re.search(r"[^\W\d_]{3,}", w.text)
-                        or (inside and len(w.styles) == len(w.text) and all(
-                            s and s.family in ("math", "ams") for s in w.styles))
-                        for w in line.fragments))
-
-    cluster = len(interior) >= 3 and all(label(l, inside=True) for l in interior)
+    cluster = allow_detached is not None and allow_detached(page, rect, scale)
     for i, line in enumerate(page.lines):
         b = line.box
         if (i in hidden or line.mono or not line.fragments or line.absorbed_by is not None
-                or not label(line)
+                or b.right-b.left > 5*scale or height(b) > 1.25*scale
+                or re.search(r"[=;!?]", line.text)
+                or any(re.search(r"[^\W\d_]{3,}", w.text) for w in line.fragments)
                 or not -.25*scale <= max(rect.top-b.bottom, b.top-rect.bottom,
                                          rect.left-b.right, b.left-rect.right) <= .45*scale
                 or not any(s and s.family in ("math", "ams") for w in line.fragments for s in w.styles)):
@@ -118,3 +107,18 @@ def diagram_bounds(page, rect, scale, hidden):
                    for i, l in enumerate(page.lines))):
         return rect
     return grown
+
+
+def include_regions(page, boxes, report):
+    """Join whole graphic regions on the original coordinate system."""
+    graphics = list(page.graphics)
+    for box in boxes:
+        hits = [g for g in graphics if box.overlaps(g)]
+        if (not hits or not within(box, page.bounds) or any(not within(g, box) for g in hits)
+                or any(box.overlaps(a.box) for a in page.links)
+                or any(box.overlaps(src.box) for src in page.side_figures)
+                or any(l.mono and box.overlaps(l.box) for l in page.lines)):
+            raise ValueError(f"Invalid figure region on page {page.number}")
+        graphics = [g for g in graphics if g not in hits] + [box]
+        report.records.append(dict(kind="edition_region", page=page.number, bounds=vars(box)))
+    return replace(page, graphics=tuple(graphics))

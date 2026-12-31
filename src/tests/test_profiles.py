@@ -9,7 +9,7 @@ from xml.etree import ElementTree as ET
 
 from pdf2epub.api import ReflowProfile, Token, mathml, render_inline
 from pdf2epub.compiler import Compiler
-from pdf2epub.domain import ConversionReport, RawDocument, Rect
+from pdf2epub.domain import ConversionReport, Link, RawDocument, Rect
 from pdf2epub.plugins import generic
 from pdf2epub.processing import analyze
 from pdf2epub.reconstruction import reconstruct_page
@@ -37,7 +37,37 @@ class ProfileTests(unittest.TestCase):
         nodes = [line(piece("uvw",90,y,width=20)) for y in (50,70,90)]
         for label, top in (("P",22), ("NOTE",35)):
             sheet = page(nodes + [line(piece(label,100,22))], graphics=(graphic,))
-            self.assertEqual(reconstruct_page(sheet, 10, ConversionReport()).graphics[0].top, top)
+            self.assertEqual(reconstruct_page(sheet, 10, ConversionReport()).graphics, (graphic,))
+            flags = ReflowProfile(allow_detached=lambda *_: True)
+            self.assertEqual(reconstruct_page(sheet, 10, ConversionReport(), flags).graphics[0].top, top)
+
+    def test_region_joins_whole_graphics_once_and_obeys_switch(self):
+        boxes = (Rect(60,90,128,130), Rect(65,143,126,165))
+        area = Rect(58,80,130,180)
+        sheet = page([line(piece("Q",80,167))], graphics=boxes)
+        flags = ReflowProfile(figure_regions=lambda _: (area,))
+        log = ConversionReport()
+        result = reconstruct_page(sheet, 10, log, flags)
+        self.assertEqual(result.graphics, (area,))
+        self.assertEqual(result.lines, sheet.lines)
+        self.assertEqual([r["bounds"] for r in log.records if r["kind"] == "edition_region"],
+                         [vars(area)])
+        disabled = replace(flags, diagrams=False)
+        self.assertEqual(reconstruct_page(sheet, 10, log, disabled), sheet)
+
+    def test_region_cannot_clip_or_cover_protected_content(self):
+        box = Rect(40,50,90,100)
+        area = Rect(30,40,110,140)
+        sheet = page([], graphics=(box,))
+        protected = line(piece("r",50,110))
+        for source, bad in (
+                (sheet, Rect(41,50,90,100)), (sheet, Rect(30,40,400,140)),
+                (sheet, Rect(140,50,200,100)),
+                (replace(sheet, links=(Link(protected.box, "#p1"),)), area),
+                (replace(sheet, lines=(replace(protected, mono=True),)), area)):
+            flags = ReflowProfile(figure_regions=lambda _: (bad,))
+            with self.assertRaisesRegex(ValueError, "Invalid figure region"):
+                reconstruct_page(source, 10, ConversionReport(), flags)
 
     def test_diagram_switch_prevents_chain_consumption(self):
         box = Rect(28,20,47,28)
