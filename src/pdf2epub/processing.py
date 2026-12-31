@@ -125,9 +125,23 @@ def continuous(page, previous, block, edges=None, starts=()):
     gap = first.box.top - last.box.bottom
     if previous.end_mark or j in starts:
         return False
+    # Keep aligned steps of a derivation with their own explanations.
+    if (first.text.startswith("= ") and last.text.startswith("= ")
+            and abs(first.box.left - last.box.left) < .5 * step):
+        return False
+    if (previous.source.lines[0] in starts and len(previous.source.lines) > 1
+            and last.box.left-first.box.left >= .7*step
+            and first.box.left <= previous.source.box.left
+            and last.text.endswith((".", "!", "?"))):
+        return False
     if block.end_mark and last.text.endswith(",") and 0 < first.box.top-last.box.top < 1.5*step:
         return True
-    if first.group != last.group or not -0.4 * step < gap < 0.9 * step:
+    # A detached arrow label can split the PDF text group mid-sentence.
+    continuation = (first.text[:1].islower() and last.text[-1:].isalpha()
+                    and abs(first.box.left-last.box.left) < .3*step
+                    and -.15*step < gap < .5*step
+                    and any(w.above or any(t.above for t in w.expression) for w in first.fragments))
+    if (first.group != last.group and not continuation) or not -0.4 * step < gap < 0.9 * step:
         return False
     if previous.role != block.role or block.role == "attribution":
         return False

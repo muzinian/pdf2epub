@@ -76,6 +76,13 @@ class PrintLayoutTests(unittest.TestCase):
         self.assertEqual(aside.find('.//{*}a').get("href"), "p1.xhtml#" + ref.get("id"))
         self.assertIsNone(body.find("{*}figure"))
         self.assertEqual("".join(body[1].itertext()), "See example3 below.")
+        tail = line(430, "continued", group=2, size=9.5)
+        glyph = replace(tail.fragments[0], inline_crop=tail.box, size=8)
+        extra = replace(tail, fragments=(glyph,))
+        body, _, _ = build(replace(original, lines=(*original.lines, extra)))
+        self.assertIsNotNone(body.find("{*}aside//{*}img"))
+        body, _, _ = build(replace(original, lines=(*original.lines, tail)))
+        self.assertNotIn("continued", "".join(body.find("{*}aside").itertext()))
         for links in ((), (replace(jump, position=(24, 390)),)):
             body, _, _ = build(replace(original, links=links))
             self.assertIsNotNone(body.find("{*}figure"))
@@ -118,6 +125,23 @@ class PrintLayoutTests(unittest.TestCase):
 
 
 class ListBoundaryTests(unittest.TestCase):
+    def test_aligned_derivation_steps_remain_separate(self):
+        body, _, _ = build(page([line(40, "= x + y"), line(52, "= z")]))
+        self.assertEqual(len(body.findall("{*}p")), 2)
+
+    def test_conjunction_and_outdent_do_not_swallow_list_boundaries(self):
+        from pdf2epub.print_layout import list_starts
+        from test_reconstruction import line as row, piece
+        lines = [row(piece("(i)",25),piece("first;",40)),
+                 row(piece("(ii)",25,32),piece("second",40,32)),
+                 row(piece("and",40,44)),row(piece("(iii)",25,56),piece("third",40,56)),
+                 row(piece("done.",40,68)),row(piece("After",20,80))]
+        self.assertEqual(list_starts(page(lines)), {0,1,3})
+        body, _, _ = build(page(lines))
+        self.assertEqual("".join(body.findall("{*}p")[-1].itertext()), "After")
+        lines[2] = row(piece("see",40,44))
+        self.assertNotIn(3, list_starts(page(lines)))
+
     def test_consecutive_markers_across_notes_require_matching_columns(self):
         from pdf2epub.domain import Block, Source
         from pdf2epub.print_layout import join_page_lists

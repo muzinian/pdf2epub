@@ -114,7 +114,7 @@ def note_number(line):
 def note_link(page, line):
     """A raised number alone is not proof of a note, especially in mathematics."""
     marker = note_number(line)
-    if not marker or line.box.top < 0.6 * page.bounds.bottom:
+    if not marker or line.box.top < 0.5 * page.bounds.bottom:
         return
     size = height(line.box)
     matches = []
@@ -167,8 +167,10 @@ def note_continuation(page, note, line):
     size = height(last.box)
     # A raised label can indent just the first line of a footnote.
     inset = 1.5 if note_number(last) else 1
+    # A local formula crop can extend above the baseline of the note text.
+    limit = 1.25 if any(w.inline_crop for w in line.fragments) else 1.1
     return (not note_number(line) and not last.text.endswith((".", "!", "?"))
-            and .8 * size <= height(line.box) <= 1.1 * size
+            and .8 * size <= height(line.box) <= limit * size
             and -.25 * size <= line.box.top - last.box.bottom <= .35 * size
             and -size < last.box.left - line.box.left < inset * size
             and last.box.right - last.box.left > page.bounds.right * .55)
@@ -310,9 +312,19 @@ def list_starts(page):
         if re.search(r"\s\((?:[a-zA-Z]|\d+|[ivxlcdmIVXLCDM]+)\)\s", line.text[match.end():]):
             continue
         prior = page.lines[i-1] if i else None
-        if prior and re.search(r"\b(and|or|see|by|from|in|of|to|as|parts?|cases?|steps?|conditions?|clauses?|items?|equations?|statements?)\s*$",
-                               prior.text, re.I) and prior.group == line.group:
-            continue
+        if prior and prior.group == line.group and re.search(
+                r"\b(and|or|see|by|from|in|of|to|as|parts?|cases?|steps?|conditions?|clauses?|items?|equations?|statements?)\s*$",
+                prior.text, re.I):
+            # A conjunction may end the preceding item. Require both a
+            # matching text column and an actual return to the marker column.
+            if (not re.search(r"\b(and|or)\s*$", prior.text, re.I)
+                    or not candidates or not consecutive(candidates[-1][1], value)):
+                continue
+            previous = page.lines[candidates[-1][0]]
+            if (len(previous.fragments) < 2 or len(line.fragments) < 2
+                    or prior.box.left-line.box.left < .7*height(line.box)
+                    or abs(previous.fragments[1].box.left-line.fragments[1].box.left) > .35*height(line.box)):
+                continue
         candidates.append((i, value))
         if (len(value) == 1 and value.lower() not in ROMAN) or value.isdecimal():
             if (not prior or prior.group != line.group or prior.text.endswith((".", ";", ":"))
