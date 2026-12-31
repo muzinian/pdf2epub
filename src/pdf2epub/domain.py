@@ -74,8 +74,8 @@ class Token:
     box: Rect | None = None
     gap_em: float = 0
     fraction: tuple[str, str] | None = None
-    above: str = ""
-    below: str = ""
+    above: str | tuple["Token", ...] = ""
+    below: str | tuple["Token", ...] = ""
     children: tuple["Token", ...] = ()
     explicit: bool = False
 

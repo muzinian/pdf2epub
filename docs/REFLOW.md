@@ -76,6 +76,6 @@ diagrams = true
 | `allow_detached(page, rect, scale)` | 对缺少竖线端点证据的图，专版可以允许检查附近的短数学标签。引擎仍排除正文、链接及跨图冲突。 |
 | `figure_regions(page)` | 在环绕图、箭头识别之前返回原页坐标下的矩形元组。每个框都必须完整覆盖至少一个已有图形，不得截断其他图形、跨越页界或覆盖链接、等宽行与已有侧图。报告逐个记录 edition_region。 |
 
-`scale` 为正文行高，单位为 PDF 点。被字形遮住的箭杆需专版通过 `prepare_page` 核对。
+`scale` 为正文行高，单位为 PDF 点。被字形遮住的箭杆需专版通过 `prepare_page` 核对。箭头的 `Token.above` 和 `Token.below` 可使用单个字符串或一组 Token。字符串按一个标识符处理。下标和上标需明确提供，如 `above=(Token("u"), Token("2", script="sub"))`。不凭数字相邻关系推断脚标。
 
 规则迁入通用引擎时应能用自制样本复现，并能区分反例。数字与箭头相邻、文字出现在图形旁边等单一信号不足以改写内容。

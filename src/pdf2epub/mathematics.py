@@ -107,12 +107,28 @@ def tokens(words):
         yield pending
 
 
+def label_text(label):
+    if isinstance(label, str):
+        return label
+    return "".join(t.gap + t.value + mark_text(t) for t in label)
+
+
 def mark_text(part):
     if part.above:
-        return f"[{part.above},{part.below}]" if part.below else f"[{part.above}]"
+        top = label_text(part.above)
+        return f"[{top},{label_text(part.below)}]" if part.below else f"[{top}]"
     if not part.accent:
         return ""
     return "̅" if part.accent is True else part.accent
+
+
+def label_math(label):
+    if isinstance(label, str):
+        return f"<mi>{escape(label)}</mi>"
+    row = math_row(label)
+    if not row:
+        raise ValueError("Expected a complete arrow label")
+    return row
 
 
 def atom(part, *, flat=False):
@@ -124,13 +140,11 @@ def atom(part, *, flat=False):
         return f'<mover accent="true">{base}<mo stretchy="true">{escape(mark)}</mo></mover>'
 
     if part.above:
-        label = f"<mi>{escape(part.above)}</mi>"
-        if part.above[1:].isdecimal():
-            label = f"<msub><mi>{escape(part.above[0])}</mi><mn>{part.above[1:]}</mn></msub>"
+        label = label_math(part.above)
         if part.below:
             return (f'<munderover accent="false" accentunder="false">'
                     f'<mo stretchy="false">{escape(part.value)}</mo>'
-                    f'<mi>{escape(part.below)}</mi>{label}</munderover>')
+                    f'{label_math(part.below)}{label}</munderover>')
         return f'<mover accent="false"><mo stretchy="false">{escape(part.value)}</mo>{label}</mover>'
     if part.fraction:
         top, bottom = part.fraction
@@ -225,7 +239,7 @@ def mathml(items):
     row = math_row(items)
     if not row:
         return None
-    alt = "".join(t.gap + t.value + mark_text(t) for t in items).strip()
+    alt = label_text(items).strip()
     return ('<math xmlns="http://www.w3.org/1998/Math/MathML" display="inline" '
             f'alttext="{escape(alt)}">{row}</math>')
 

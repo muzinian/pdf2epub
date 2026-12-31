@@ -69,6 +69,18 @@ class ProfileTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Invalid figure region"):
                 reconstruct_page(source, 10, ConversionReport(), flags)
 
+    def test_structured_labels_keep_script_roles_and_plain_identifiers(self):
+        op = Token("⇇", above=(Token("q"), Token("′", script="sup")),
+                   below=(Token("v"), Token("3", script="sub")))
+        xml = ET.fromstring(mathml([op]))
+        pair = xml.find(".//{*}munderover")
+        self.assertEqual(xml.get("alttext"), "⇇[q′,v3]")
+        self.assertEqual(pair[1].findtext(".//{*}msub/{*}mn"), "3")
+        self.assertEqual(pair[2].findtext(".//{*}msup/{*}mo"), "′")
+        self.assertIn("<mi>v3</mi>", mathml([Token("→", above="v3")]))
+        with self.assertRaises(ValueError):
+            mathml([Token("→", above=(Token("r", script="sub"),))])
+
     def test_diagram_switch_prevents_chain_consumption(self):
         box = Rect(28,20,47,28)
         sheet = replace(page([line(piece("P",20,19)), line(piece("Q",48,19))]),
