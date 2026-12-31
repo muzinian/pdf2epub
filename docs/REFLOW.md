@@ -52,15 +52,19 @@
 | [mathematics.py](../src/pdf2epub/mathematics.py) | 用结构化 Token 表达上下标、双侧标注、组合重音和 MathML |
 | 外部专版 | 通过原文件摘要确认版本，解释特定字体编码和已核验的公式范围、图文边界 |
 
-在使用通用配置格式的 TOML 中可增加以下可选表。两个开关默认开启。
+通用配置可增加以下可选表。未选择预设时沿用已有策略，不会自动改写配置。旧的 `math = true/false` 仍有效。
 
 ```toml
 [recognition]
-math = true
+profile = "auto"
+math = "on"
+math_diagrams = "auto"
+code = "off"
+tables = "auto"
 diagrams = true
 ```
 
-关闭 math 后保留文字样式，跳过公式重组和 MathML 输出。关闭 diagrams 后跳过环绕图分离、图外节点回收和箭杆转换。箭杆转公式要求两项都开启。普通裁图、脚注和段末标志仍生效。关闭识别不保证所有内容都能作为文字输出，复杂区域仍可能保留为图片。
+单项优先于预设，同级命令行优先于配置。关闭 `math` 跳过公式重组与 MathML 输出，保留文字样式，必要时局部保图。关闭 `math_diagrams` 仍允许拆分图旁正文。关闭 `diagrams` 同时停用图文分离、图外节点回收和箭杆转换。普通裁图、脚注和段末标志仍生效。关于配置冲突和报告，见[可选专业 Pass](OPTIONAL-PASSES.md)。
 
 外部编译器可从 pdf2epub.api 导入 ReflowProfile，调用
 `context.compile_generic(profile=ReflowProfile(prepare_page=prepare))`。
@@ -68,11 +72,15 @@ diagrams = true
 
 `prepare(page, profile)` 在非旋转页有正文高度时执行，返回 Page。回调应遵守合并后的开关，保留页码、链接、行数及原行框。行合并后为被吸收行填写 absorbed_by 并清空文字和片段。只移除已经明确处理的墨区。报告中的 recognition 记录生效选项，edition_line 和 edition_graphic 记录改动位置。专版只提供文字、结构化表达式和裁图框，最终标记与资源由引擎生成。
 
-以下三个可选回调仅在当前 ReflowProfile 内生效。通用模式没有绑定这些回调。
+专版回调若能分别遵守 `math` 和 `math_diagrams`，在 `ReflowProfile` 中声明 `recognition_aware=True`。旧回调无法保证分别控制时，程序会拒绝相关请求。传入 `structured_labels=True` 可在兼容模式下启用带下标、撇号的箭头和同向平行箭头判断。显式选择数学图形识别时也会启用这些规则。需要在专版内检查平行箭杆时可复用 `pdf2epub.api.parallel_symbol`。
+
+当专版需要解码原文中没有明显数学信号的特殊字形时，可通过 `math_sources(page)` 返回已知的原始行号元组，行号从零开始。这些行在扫描阶段进入候选范围。回调不能用它绕过关闭开关、等宽代码保护或后续结构检查。
+
+以下三个图形回调仅在当前 ReflowProfile 内生效。
 
 | 接口 | 识别边界 |
 | --- | --- |
-| `pair_symbol(first, second, scale)` | 两个参数各为一对箭杆框和方向。返回单个合并符号，或以 None 放弃。引擎还会核对节点和上下标注。默认保留重叠箭杆的图形。 |
+| `pair_symbol(first, second, scale)` | 两个参数各为一对箭杆框和方向。返回单个合并符号，或以 None 放弃。引擎还会核对节点和上下标注。未启用结构化标签且没有提供回调时保留重叠箭杆的图形。 |
 | `allow_detached(page, rect, scale)` | 对缺少竖线端点证据的图，专版可以允许检查附近的短数学标签。引擎仍排除正文、链接及跨图冲突。 |
 | `figure_regions(page)` | 在环绕图、箭头识别之前返回原页坐标下的矩形元组。每个框都必须完整覆盖至少一个已有图形，不得截断其他图形、跨越页界或覆盖链接、等宽行与已有侧图。报告逐个记录 edition_region。 |
 

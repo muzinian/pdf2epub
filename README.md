@@ -40,7 +40,7 @@ python3 -B -m unittest discover -s tests
 
 ## 校验
 
-结构检查始终运行。-C0 只保留基础和插件必需项，默认 -C1 增加正文与图像解码，-C2 再加原文和版面检查，-C3 增加裁剪与 Calibre。可重复传入 --pass，例如 --pass source --pass crop。独立 --verify 也可同时提供原 PDF 和插件，缺少必要证据的检查标记 SKIP。启发式警告供人工复核。
+结构检查始终运行。通用编译在发布前还会核对来源行和打包后的内容，独立检查可用 `--pass ownership` 复核匹配的发布记录。-C0 只保留基础和插件必需项，默认 -C1 增加正文与图像解码，-C2 再加原文和版面检查，-C3 增加裁剪与 Calibre。可重复传入 --pass，例如 --pass source --pass crop。独立 --verify 也可同时提供原 PDF 和插件，缺少必要证据的检查标记 SKIP。启发式警告供人工复核。
 
 ## 插件开发
 
@@ -67,4 +67,13 @@ python3 -B -m unittest discover -s tests
 
 程序不会安装软件。Calibre 校验使用工作目录内的独立配置。不同版本的 Poppler、压缩库和词典可能改变排版、图像字节或断词结果。
 
-通用转换可以在配置的 `[recognition]` 表里分别关闭 `math` 或 `diagrams`。外部插件可用 `ReflowProfile` 在重排前提供校正。详见[识别范围与专版边界](docs/REFLOW.md#识别范围与专版边界)。
+### 选择识别能力
+
+通用转换和委托通用编译的专版支持 `--profile auto|general|mathematics|computer-science`。用 `--recognize` 单独设置 `math`、`math_diagrams`、`code`、`tables`，可选 `on`、`auto` 或 `off`。不传参数时沿用已有配置。以下示例先查看推荐，再尝试计算机类预设并保留数学图形。
+
+```bash
+python3 -B -m pdf2epub book.pdf --prepare-only --profile auto
+python3 -B -m pdf2epub book.pdf --profile computer-science --recognize math_diagrams=off
+```
+
+命令行选择仅对本次运行有效。详见[预设和配置优先级](docs/OPTIONAL-PASSES.md)与[专版协作](docs/REFLOW.md#识别范围与专版边界)。独立编译插件继续按自身规则处理，显式传入通用识别选项会报错。
