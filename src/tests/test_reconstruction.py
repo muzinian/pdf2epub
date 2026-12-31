@@ -98,7 +98,7 @@ class RecoveryTests(unittest.TestCase):
         linked = replace(original,links=(Link(upper.fragments[0].box,"#p1"),))
         self.assertEqual(reconstruct_page(linked,10,report),linked)
 
-    def test_unknown_isolated_overlay_only_crops_the_symbol(self):
+    def test_unknown_overlay_retains_its_operand_with_the_symbol(self):
         original = page([line(piece("Example",10,width=28),piece("+",45)),
                          line(piece("?",45,18),piece("B",55))])
         fixed = reconstruct_page(original,10,ConversionReport())
@@ -106,7 +106,8 @@ class RecoveryTests(unittest.TestCase):
         self.assertIsNotNone(body.find(".//{*}p/{*}img"))
         self.assertEqual(sum(name.startswith("img/") for name in files),1)
         crop = next(r for r in report.records if r["kind"]=="image")
-        self.assertLess(crop["bounds"]["right"]-crop["bounds"]["left"],10)
+        self.assertGreaterEqual(crop["bounds"]["right"],60)
+        self.assertGreater(crop["bounds"]["left"],38)
         self.assertIn("Example", "".join(body.itertext()))
 
     def test_labels_stay_in_side_figure_and_prose_reflows(self):

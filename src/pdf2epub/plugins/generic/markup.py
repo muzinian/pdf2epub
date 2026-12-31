@@ -15,6 +15,7 @@ body{line-height:1.5;margin:5%;font-family:"Latin Modern Roman","Times New Roman
 img{max-width:100%;height:auto} pre{white-space:pre-wrap}
 p{margin:.45em 0} p.indent:before{content:"";display:inline-block;width:1em}
 .sans{font-family:"Latin Modern Sans","Helvetica Neue",Arial,sans-serif}
+.small-caps{font-family:Arial,sans-serif;font-size:75%}
 .serif{font-family:"Latin Modern Roman","Times New Roman",serif}
 .mono{font-family:"Latin Modern Mono",Menlo,monospace}
 .linked-image{position:relative;display:block;max-width:100%;margin:auto}
@@ -34,6 +35,11 @@ math{font-style:normal}
 .expression{display:inline-block;vertical-align:middle;line-height:1.3}
 .equation{display:block;margin:.6em auto}
 .equation math{width:max-content;margin:auto}
+.derivation{max-width:100%;overflow-x:auto;margin:.55em 0}
+.derivation>div{display:table;margin:auto;border-spacing:.8em .3em}
+.derivation p{display:table-row;white-space:nowrap}
+.derivation p>span{display:table-cell;vertical-align:baseline}
+.derivation .marker{position:static;width:auto}
 img.inline-formula{vertical-align:middle;width:auto}
 blockquote{margin:1em 6%}
 blockquote.epigraph{text-align:right;margin:1em 6% 0}
@@ -250,10 +256,82 @@ def note_references(document, result, destinations, page):
         back.appendChild(marker)
 
 
+def step_parts(p, numbered):
+    """Match only a formula followed by a parenthesized justification."""
+    if not p or p.nodeName != "p" or p.getAttribute("class") != ("item" if numbered else ""):
+        return
+    children = [c for c in p.childNodes if c.nodeType != c.TEXT_NODE or c.data.strip()]
+    if numbered:
+        if not children or children[0].nodeName != "span" or children[0].getAttribute("class") != "marker":
+            return
+        children.pop(0)
+    if len(children) < 2 or children[0].nodeName != "math":
+        return
+    last = children[-1]
+    while last.nodeName in ("a", "span", "em") and last.lastChild:
+        last = last.lastChild
+    if (children[1].nodeType != p.TEXT_NODE or not children[1].data.lstrip().startswith("(")
+            or last.nodeType != p.TEXT_NODE or not last.data.rstrip().endswith(")")):
+        return
+    math = children[0]
+    for index, node in enumerate(math.firstChild.childNodes):
+        if node.nodeName == "mo" and node.firstChild and node.firstChild.nodeValue == "=":
+            if bool(index) == numbered:
+                return math, list(math.firstChild.childNodes[:index])
+            return
+
+
+def align_derivations(document):
+    """Keep math intact and move the actual explanation nodes, including anchors."""
+    root = document.root
+    doc = root.ownerDocument
+
+    def element(name, style=""):
+        node = doc.createElementNS(root.namespaceURI, name)
+        if style:
+            node.setAttribute("class", style)
+        return node
+
+    for first in list(root.getElementsByTagName("p")):
+        if first.parentNode.nodeName != "body" or not (start := step_parts(first, True)):
+            continue
+        math, lhs = start
+        steps = [(first, math)]
+        p = first.nextSibling
+        while match := step_parts(p, False):
+            steps.append((p, match[0]))
+            p = p.nextSibling
+        if len(steps)<2:
+            continue
+        wrapper = element("div", "derivation")
+        grid = element("div")
+        wrapper.appendChild(grid)
+        first.parentNode.insertBefore(wrapper, first)
+        for p, math in steps:
+            grid.appendChild(p)
+            if p is not first:
+                # Match the width of the real left side even at a different font size.
+                phantom = doc.createElementNS(math.namespaceURI, "mphantom")
+                phantom.setAttribute("aria-hidden", "true")
+                for node in lhs:
+                    phantom.appendChild(node.cloneNode(True))
+                math.firstChild.insertBefore(phantom, math.firstChild.firstChild)
+                p.insertBefore(element("span", "marker"), math)
+            reason = element("span", "reason")
+            while math.nextSibling:
+                reason.appendChild(math.nextSibling)
+            cell = element("span", "step-formula")
+            p.replaceChild(cell, math)
+            cell.appendChild(math)
+            p.appendChild(reason)
+
+
 def layout_math(document):
     """Contain wide expressions without splitting script or operator groups."""
     for node in document.root.getElementsByTagName("math"):
         parent = node.parentNode
+        if parent.getAttribute("class") == "step-formula":
+            continue
         doc = node.ownerDocument
         trailing = node.nextSibling
         tail = trailing
@@ -315,6 +393,7 @@ def compile_document(doc, raw, render, dpi, report, jobs=1, *, math=True, choice
         document = result.add_document(
             LogicalDocument.from_body(key, "".join(body), doc.title, doc.language)
         )
+        align_derivations(document)
         layout_math(document)
         result.register_symbol(Symbol(key, key, key))
         refs = (

@@ -125,6 +125,8 @@ def continuous(page, previous, block, edges=None, starts=()):
     gap = first.box.top - last.box.bottom
     if previous.end_mark or j in starts:
         return False
+    if any(t.rows for l in (first, last) for w in l.fragments for t in w.expression):
+        return False
     # Keep aligned steps of a derivation with their own explanations.
     if (first.text.startswith("= ") and last.text.startswith("= ")
             and abs(first.box.left - last.box.left) < .5 * step):

@@ -73,7 +73,7 @@ class Token:
     accent: bool | str = False
     box: Rect | None = None
     gap_em: float = 0
-    fraction: tuple[str, str] | None = None
+    fraction: tuple[str, str] | tuple[tuple["Token", ...], tuple["Token", ...]] | None = None
     above: str | tuple["Token", ...] = ""
     below: str | tuple["Token", ...] = ""
     children: tuple["Token", ...] = ()
@@ -83,7 +83,7 @@ class Token:
 
     @property
     def special(self):
-        return (self.explicit or self.fraction or self.accent or self.above
+        return (self.rows or self.children or self.explicit or self.fraction or self.accent or self.above or self.below
                 or (self.style and self.style.family in ("math", "ams"))
                 or self.value in OPERATORS + PRIMES)
 
@@ -107,7 +107,7 @@ class TextFragment:
     join_hyphen: bool = False
     inline_crop: Rect | None = None
     digit_stack: tuple[Rect, Rect] | None = None
-    fraction: tuple[str, str] | None = None
+    fraction: tuple[str, str] | tuple[tuple["Token", ...], tuple["Token", ...]] | None = None
     above: str = ""
     expression: tuple[Token, ...] = ()
     crop_alt: str = ""

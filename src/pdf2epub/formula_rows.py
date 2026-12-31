@@ -14,11 +14,15 @@ def overlay(first, second, scale):
     """Only compose a centered tilde printed above the other glyph."""
     upper, base = sorted((first, second), key=lambda w: w.box.top)
     a, b = upper.box, base.box
+    # Some extractors join the digit after an equality to its glyph.
+    if (upper.text == "∼" and base.text in ("=0", "=1") and 0 < b.top-a.top < .6*scale
+            and abs(a.left-b.left) < .05*scale and a.right < b.right):
+        return "≅" + base.text[1:]
     if (upper.text != "∼" or not 0 < b.top-a.top < .6*scale
             or abs(a.left+a.right-b.left-b.right) > .35*scale):
         return
     if base.text == "=":
-        return "≅"
+        return "≅" + base.text[1:]
     if base.text == "=⇒":
         return "⟹̃"
     if base.text in ("−→", "→", "⟶"):
@@ -116,9 +120,16 @@ def reassemble(page, ids):
             resolved.append("subsup")
             continue
         value = overlay(*pair, scale)
-        if (word.text == "̸" and abs(word.box.left-prior.box.left) < .2
+        if (word.text in ("̸", "/") and abs(word.box.left-prior.box.left) < .2
                 and word.box.top < prior.box.bottom and prior.box.top < word.box.bottom):
-            value = {"=": "≠", "≡": "≢", "≅": "≇"}.get(prior.text)
+            if word.text == "̸":
+                value = {"=": "≠", "≡": "≢", "≅": "≇", "∈": "∉"}.get(prior.text)
+            elif prior.text == "∈":
+                value = "∉"
+        if (prior.text == "∈" and word.text == "/" and prior.box.overlaps(word.box)
+                and abs(prior.box.left + prior.box.right - word.box.left - word.box.right) < .1*scale
+                and word.box.left >= prior.box.left and word.box.right <= prior.box.right):
+            value = "∉"
         if not value and not prose:
             return
         crop = None if value else local_crop(page, pair, scale)
@@ -134,7 +145,7 @@ def reassemble(page, ids):
             resolved.append("prime")
         elif detached_indices(page, main, lines, scale):
             resolved.append("index")
-    if resolved and (prose or any(v not in ("subsup", "inline_crop") for v in resolved)):
+    if resolved and (prose or any(v != "inline_crop" for v in resolved)):
         return rebuild(reference, output), resolved
 
 

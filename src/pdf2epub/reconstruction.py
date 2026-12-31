@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 
+from .math_spans import whole_crops
 from .arrow_rows import recover_arrows
 from .domain import Candidate, Claim, Source
 from .figures import diagram_bounds, include_regions, rebuild, side_figure
@@ -140,6 +141,8 @@ def reconstruct_page(page, scale, report, profile=ReflowProfile()):
         if index is not None and not lines[index].terminal:
             lines[index] = replace(lines[index], terminal=rect)
             report.records.append(dict(kind="end_mark", page=page.number, line=index, symbol="□"))
+    if profile.math:
+        lines = [whole_crops(line, merged, report) for line in lines]
     return replace(page, lines=tuple(lines))
 
 

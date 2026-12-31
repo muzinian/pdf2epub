@@ -85,14 +85,14 @@ def tokens(words):
     for part in fragments(words, vector_prefix=True):
         if pending and pending.value == "̸" and part.value in ("=", "≡", "≅"):
             a, b = pending.box, part.box
-            if (a == b or (abs(a.left-b.left) < .2 and a.top < b.bottom and b.top < a.bottom)):
+            if (a == b or (a and b and abs(a.left-b.left) < .2 and a.top < b.bottom and b.top < a.bottom)):
                 pending = replace(part, value={"=": "≠", "≡": "≢", "≅": "≇"}[part.value],
                                   gap=pending.gap, gap_em=pending.gap_em)
                 continue
         if pending and len(part.value) == 1:
             a, b = pending.box, part.box
             raised = (part.value == "ˆ" and len(pending.value) == 1 and pending.value.isalpha()
-                      and a.overlaps(b) and b.top < a.top and b.bottom < a.bottom)
+                      and a and b and a.overlaps(b) and b.top < a.top and b.bottom < a.bottom)
             if raised or (combining(part.value) and part.value != "̸" and not part.gap):
                 mark = "̂" if raised else part.value
                 if len(pending.value) == 1 and mark in MARKS and not pending.accent:
@@ -110,13 +110,24 @@ def tokens(words):
 def label_text(label):
     if isinstance(label, str):
         return label
-    return "".join(t.gap + t.value + mark_text(t) for t in label)
+    def describe(t):
+        if t.rows:
+            return " / ".join(" ".join(label_text(cell) for cell in row) for row in t.rows)
+        base = label_text(t.children) if t.children else t.value
+        if t.children and t.accent and len(base)>1:
+            base = "(" + base + ")"
+        if t.children and t.script:
+            base = ("_" if t.script=="sub" else "^") + "{" + base + "}"
+        return base + mark_text(t)
+    return "".join(t.gap + describe(t) for t in label)
 
 
 def mark_text(part):
     if part.above:
         top = label_text(part.above)
         return f"[{top},{label_text(part.below)}]" if part.below else f"[{top}]"
+    if part.below:
+        return "[" + label_text(part.below) + "]"
     if not part.accent:
         return ""
     return "̅" if part.accent is True else part.accent
@@ -131,14 +142,38 @@ def label_math(label):
     return row
 
 
+def array_math(rows):
+    width = len(rows[0])
+    if not width or any(len(row) != width for row in rows):
+        raise ValueError("Expected a rectangular formula array")
+    result = []
+    for row in rows:
+        cells = []
+        for cell in row:
+            value = math_row(cell) if cell else ""
+            if value is None:
+                raise ValueError("Invalid expression in formula array")
+            cells.append(f"<mtd>{value}</mtd>")
+        result.append("<mtr>" + "".join(cells) + "</mtr>")
+    return '<mtable columnspacing="0.45em" rowspacing="0.2em">' + "".join(result) + "</mtable>"
+
+
 def atom(part, *, flat=False):
+    if part.rows:
+        return array_math(part.rows)
     if part.children:
         base = math_row(part.children)
-        if not base or not part.accent:
+        if not base:
             raise ValueError("Expected an accented expression")
+        if not part.accent:
+            return base
         mark = "~" if part.accent == "̃" else MARKS.get(mark_text(part), mark_text(part))
         return f'<mover accent="true">{base}<mo stretchy="true">{escape(mark)}</mo></mover>'
 
+    if part.below and not part.above:
+        base = atom(replace(part, below=""))
+        return (f'<munder accentunder="false">{base}'
+                f'{label_math(part.below)}</munder>')
     if part.above:
         label = label_math(part.above)
         if part.below:
@@ -148,6 +183,8 @@ def atom(part, *, flat=False):
         return f'<mover accent="false"><mo stretchy="false">{escape(part.value)}</mo>{label}</mover>'
     if part.fraction:
         top, bottom = part.fraction
+        if isinstance(top, tuple) and isinstance(bottom, tuple):
+            return f"<mfrac>{label_math(top)}{label_math(bottom)}</mfrac>"
         return f"<mfrac><mn>{escape(top)}</mn><mn>{escape(bottom)}</mn></mfrac>"
     value = part.value
     kind = "mn" if value.isdecimal() else "mi" if value.isalpha() else "mo"
@@ -161,6 +198,8 @@ def atom(part, *, flat=False):
             variant = ' mathvariant="italic" class="math-italic"'
         elif value in FUNCTIONS or (part.style.family == "serif" and not part.style.italic):
             variant = ' mathvariant="normal"'
+    if part.style and part.style.family == "small-caps":
+        variant = ' mathvariant="normal" class="small-caps"'
     if value in ("⋄", "⋆"):
         variant = ' mathsize="125%"'
     if value in PRIMES:
@@ -174,6 +213,8 @@ def atom(part, *, flat=False):
     node = f"<{kind}{variant}{fixed}>{escape(value)}</{kind}>"
     if part.accent:
         mark = mark_text(part)
+        if mark == "̲":
+            return f'<munder accentunder="true">{node}<mo stretchy="true">_</mo></munder>'
         if mark == "̂" and len(value) == 1:
             # Non-stretching spacing circumflex glyphs carry their own ascent.
             return (f'<mover accent="true">{node}'
@@ -189,17 +230,29 @@ def scripts(items, i, base):
         part = items[i]
         if part.script not in ("sub", "sup") or part.script in attached:
             return None, i
-        if attached and not stacked(first, part):
+        declared = first.box is None and part.box is None and first.explicit and part.explicit
+        if attached and not (declared or stacked(first, part)):
             return None, i
         pieces = [atom(part)]
         i += 1
-        while (i < len(items) and part.box and items[i].box == part.box
-               and items[i].script == part.script and not items[i].gap):
+        while (i < len(items) and items[i].script == part.script
+               and adjacent_script(items[i-1], items[i])):
             pieces.append(atom(items[i]))
             i += 1
         attached[part.script] = pieces[0] if len(pieces) == 1 else "<mrow>"+"".join(pieces)+"</mrow>"
     tag = "m" + "".join(k for k in ("sub", "sup") if k in attached)
     return f'<{tag}>{base}{attached.get("sub","")}{attached.get("sup","")}</{tag}>', i
+
+
+def adjacent_script(left, right):
+    a, b = left.box, right.box
+    if not a or not b:
+        return False
+    if a == b:
+        return not right.gap
+    return (left.value.isalpha() and right.value.isalpha()
+            and abs(a.top - b.top) < .12 * (a.bottom - a.top)
+            and 0 <= b.left - a.right < .28 * (a.bottom - a.top))
 
 
 def stacked(first, second):
@@ -260,7 +313,7 @@ def formula(items):
     if not any(t.special for t in items[start:end]):
         return
     expr = items[start:end]
-    if not (any(t.above or t.accent or t.fraction for t in expr) or
+    if not (any(t.above or t.below or t.rows or t.children or t.accent or t.fraction for t in expr) or
             (len(expr) > 1 and any(t.value in OPERATORS + "=+−" or t.script for t in expr))):
         return
     if any(sum(t.value == a for t in expr) != sum(t.value == b for t in expr)
@@ -290,7 +343,7 @@ def plain(items, body):
             content = f"<em>{content}</em>"
         if bold:
             content = f"<strong>{content}</strong>"
-        if family in ("math", "operator", "sans", "serif", "mono"):
+        if family in ("math", "operator", "sans", "serif", "mono", "small-caps"):
             content = f'<span class="{family}">{content}</span>'
         if script in ("sup", "sub"):
             content = f"<{script}>{content}</{script}>"
@@ -307,6 +360,11 @@ def inline_parts(words, allow_math=True):
     result, pending = [], []
     def mathematical(index):
         t = items[index]
+        if index and t.gap and t.value in ("A", "I") and items[index-1].value == ".":
+            return False
+        if index and t.style and t.style.family == "sans" and t.value.isalpha():
+            if items[index-1].value in ("→", "⇒", "↣", "↠", "⟶", "⟹") or t.script == "sub":
+                return True
         # A lowered word touching a relation belongs to that operator.
         if (index and t.script == "sub" and t.value.isalpha() and not t.gap
                 and items[index-1].value in ("=", "≡") and t.box and items[index-1].box
@@ -317,7 +375,8 @@ def inline_parts(words, allow_math=True):
                     and index > 0 and (items[index-1].value in ("=", "+", "−", "(")
                                       or items[index-1].special))
         return bool(t.eligible)
-    for eligible, group in groupby(range(len(items)), mathematical):
+    # A declared array owns all its cells. Never append adjacent prose to it.
+    for eligible, group in groupby(range(len(items)), lambda i: i+2 if items[i].rows else mathematical(i)):
         parts = [items[i] for i in group]
         match = formula(parts) if eligible else None
         if not match:

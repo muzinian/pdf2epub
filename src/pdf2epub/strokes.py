@@ -6,6 +6,7 @@ import os
 import subprocess
 
 from .domain import Rect
+from .math_spans import decorate
 from .tools import ROOT
 from .visual import sentence_end
 
@@ -117,7 +118,10 @@ def apply_strokes(page, report, *, math=True):
         if index is not None and not lines[index].terminal:
             lines[index] = replace(lines[index], terminal=box)
             report.records.append(dict(kind="end_mark", page=page.number, line=index, symbol="□"))
+    consumed = decorate(lines, page, report) if math else set()
     for bar in page.strokes:
+        if bar in consumed:
+            continue
         if bar.bottom-bar.top > .03 or any(b.overlaps(bar) for b in page.graphics):
             continue
         fractions = [(i, f) for i, line in enumerate(lines)
@@ -153,7 +157,7 @@ def apply_strokes(page, report, *, math=True):
             if line.mono or not line.box.top-2 <= bar.top <= line.box.bottom:
                 continue
             for j, word in enumerate(line.fragments):
-                if word.box.left < bar.right and word.box.right > bar.left:
+                if not word.expression and word.box.left < bar.right and word.box.right > bar.left:
                     k = accent_index(word, line, bar)
                     if k is not None:
                         hits.append((i,j,k))
