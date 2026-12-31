@@ -66,6 +66,16 @@ class EvidenceTests(unittest.TestCase):
         for a, b in ["⟨⟩", "()", "[]"]:
             row = [Token(a), Token("q"), Token(b)]
             self.assertEqual(mathml(row).count('stretchy="false"'), 2)
-            for tall in (Token("v", script="sup"), Token("u", accent="̂"),
+            for script in ("sup", "sub"):
+                indexed = row + [Token("p", script=script)]
+                self.assertEqual(mathml(indexed).count('stretchy="false"'), 2)
+            for tall in (Token("u", accent="̂"),
                          Token("r", fraction=("3", "5"))):
                 self.assertNotIn('stretchy="false"', mathml(row[:2]+[tall, row[2]]))
+
+    def test_lowered_relation_label_must_touch_the_operator(self):
+        for x, expected in ((25, True), (30, False)):
+            word = replace(piece("def", x, 25, 6), styles=())
+            result = render_inline([("",piece("q"),""), (" ",piece("=",20),""),
+                                    ("",word,"sub"), (" ",piece("p",40),"")])
+            self.assertEqual("<msub><mo>=</mo>" in result, expected)

@@ -211,7 +211,7 @@ def stacked(first, second):
 def math_row(items):
     """Use observed gaps for adjacent identifiers. Operators keep native spacing."""
     items = list(items)
-    flat = not any(t.script or t.accent or t.above or t.fraction for t in items)
+    flat = not any(t.accent or t.above or t.fraction or t.children for t in items)
     nodes = []
     i = 0
     while i < len(items):
@@ -308,6 +308,11 @@ def render_inline(words, body="serif", allow_math=True):
     result, pending = [], []
     def mathematical(index):
         t = items[index]
+        # A lowered word touching a relation belongs to that operator.
+        if (index and t.script == "sub" and t.value.isalpha() and not t.gap
+                and items[index-1].value in ("=", "≡") and t.box and items[index-1].box
+                and abs(t.box.left - items[index-1].box.right) < .2):
+            return True
         if t.value in FUNCTIONS:
             return (index + 1 < len(items) and bool(items[index+1].special)
                     and index > 0 and (items[index-1].value in ("=", "+", "−", "(")

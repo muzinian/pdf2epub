@@ -68,6 +68,19 @@ class FormulaTests(unittest.TestCase):
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_detached_index_requires_an_adjacent_math_base_and_no_link(self):
+        text = line(replace(piece("Read",10,width=20), styles=()), piece("u",35,22,7),
+                    replace(piece("here",46,width=20), styles=()))
+        index = line(piece("2",40,25,5))
+        source = page([text,index])
+        result = reconstruct_page(source,10,ConversionReport())
+        self.assertEqual(result.lines[1].absorbed_by, 0)
+        body, _, _ = build(result)
+        self.assertEqual("".join(body.find(".//{*}msub").itertext()), "u2")
+        for other in (replace(source, links=(Link(index.box, "#p1"),)),
+                      page([text,line(piece("2",42,25,5))])):
+            self.assertIsNone(reconstruct_page(other,10,ConversionReport()).lines[1].absorbed_by)
+
     def test_overlay_keeps_prose_and_reports_both_original_lines(self):
         lower = line(piece("Example",10,width=35),piece("→",50,width=12))
         upper = line(piece("∼",53,17),piece("A",65))
@@ -251,6 +264,9 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(first.get("display"),"block")
         self.assertEqual("".join(first.itertext()),"m=n.")
         self.assertEqual(second.get("display"),"inline")
+        self.assertIsNone(body.find('.//{*}span[@class="expression"]'))
+        wide = line(prose.fragments[0],piece("a=b+c+d+e+g+h+i+j+k+l",65,60,width=150))
+        body, _, _ = build(page([wide]))
         self.assertIsNotNone(body.find('.//{*}span[@class="expression"]/{*}math'))
 
     def test_mapping_columns_need_a_real_operator(self):

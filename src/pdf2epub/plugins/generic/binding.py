@@ -114,7 +114,8 @@ def runs_for(page, block, index, bindings, destinations, report):
             link = entry
         prefix = spaces(pieces[i-1][0].text, piece.text) if i and not style else ""
         if i and (piece.text.startswith(("′", "″", "‴")) or
-                  (piece.text[:1] in ".,;:)]}" and (pieces[i-1][1] or pieces[i-1][0].text.endswith(("′", "ˆ", "̃"))))):
+                  (piece.text[:1] in ".,;:)]}" and (pieces[i-1][1] or pieces[i-1][0].expression
+                                                  or pieces[i-1][0].text.endswith(("′", "ˆ", "̃"))))):
             prefix = ""
         split = linked_range(piece, page.links) if block.kind == "paragraph" and not style else None
         sections = section_links(piece, page.links) if not style and block.kind == "paragraph" else None
@@ -139,7 +140,7 @@ def runs_for(page, block, index, bindings, destinations, report):
             continue
         marker_end = (i == 1 and block.role in ("item", "hanging")
                       and pieces[0][0].text == block.text.split(maxsplit=1)[0])
-        rich = bool(piece.styles or piece.overlines or piece.join_hyphen)
+        rich = bool(piece.styles or piece.overlines or piece.join_hyphen or piece.expression)
         isolated = piece.inline_crop or (runs and runs[-1].words and runs[-1].words[-1][1].inline_crop)
         if (runs and not isolated and not marker_end and not (block.end_mark == piece.text and i == len(pieces)-1) and
                 ((rich and runs[-1].words and not link) or

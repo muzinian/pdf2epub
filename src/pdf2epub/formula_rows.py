@@ -38,6 +38,30 @@ def local_crop(page, pair, scale):
     return crop
 
 
+def detached_indices(page, main, lines, scale):
+    """Only attach isolated indices touching math bases, never note links."""
+    for line in lines:
+        if line is main:
+            continue
+        if line.mono or len(line.fragments) != 1:
+            return False
+        index = line.fragments[0]
+        position = script(index, main)
+        math_index = index.styles and index.styles[0] and index.styles[0].family == "math"
+        if (len(index.text) != 1 or not index.text.isalnum()
+                or not (position == "sub" or position == "sup" and math_index and index.text.isalpha())
+                or any(a.box.overlaps(index.box) for a in page.links)):
+            return False
+        bases = [w for w in main.fragments if abs(w.box.right-index.box.left) < .08*scale
+                 and w.box.top < index.box.bottom and index.box.top < w.box.bottom
+                 and not script(w, main)
+                 and (w.styles and w.styles[-1] and w.styles[-1].family == "math"
+                      or math_index and w.text.lstrip("‘“").isdecimal())]
+        if len(bases) != 1:
+            return False
+    return True
+
+
 def reassemble(page, ids):
     lines = [page.lines[i] for i in ids]
     if (len(ids) < 2 or risk(lines, False) != "overprint"
@@ -108,6 +132,8 @@ def reassemble(page, ids):
         main = max(lines, key=lambda l: len(l.text))
         if all(not l.text.strip("′″‴") for l in lines if l is not main):
             resolved.append("prime")
+        elif detached_indices(page, main, lines, scale):
+            resolved.append("index")
     if resolved and (prose or any(v not in ("subsup", "inline_crop") for v in resolved)):
         return rebuild(reference, output), resolved
 

@@ -267,7 +267,9 @@ def layout_math(document):
                 punctuation.appendChild(doc.createTextNode(tail.data.strip()))
                 node.firstChild.appendChild(punctuation)
                 node.setAttribute("alttext", node.getAttribute("alttext")+tail.data.strip())
-        elif len(node.getAttribute("alttext")) < 7 and len(node.firstChild.childNodes) < 5:
+        # A scrolling inline-block can reserve WebKit's maximum delimiter
+        # width and clip accents. Let short expressions use native inline math.
+        elif len(node.getAttribute("alttext")) <= 20 and len(node.firstChild.childNodes) <= 14:
             continue
         wrapper = doc.createElementNS(parent.namespaceURI, "span")
         wrapper.setAttribute("class", "equation" if standalone else "expression")

@@ -90,6 +90,13 @@ def recovered_chain(page, rect, scale, hidden, pair_symbol):
         words.extend(line.fragments)
     if not words or any(a.box.overlaps(rect) for a in page.links):
         return
+    # A lone question mark may denote the unknown node between two arrows.
+    for (left, d, pair), (right, e, other) in zip(shafts, shafts[1:]):
+        if pair or other or (d,e) != ("←","→"):
+            continue
+        middle = [w for w in words if left.right <= w.box.left and w.box.right <= right.left]
+        if len(middle) == 1 and middle[0].text == "?" and not middle[0].expression:
+            words[words.index(middle[0])] = replace(middle[0], expression=(Token("?"),))
     for shaft, direction, pair in shafts:
         labels = [w for w in words if w.box.left < shaft.right and shaft.left < w.box.right]
         over = [w for w in labels if centered(w,shaft,scale)]
@@ -104,14 +111,34 @@ def recovered_chain(page, rect, scale, hidden, pair_symbol):
                 return
             words.remove(word)
         label = over[0].text if over else ""
+        if over and not pair:
+            # Some extractors put even a single label's index on its own row.
+            base = over[0].box
+            indices = [(i, l) for i,l in enumerate(page.lines) if i not in hidden and i not in ids
+                       and l.absorbed_by is None and shaft.left < l.box.left < shaft.right
+                       and base.top < l.box.top and l.box.bottom < axis
+                       and l.box.top < base.bottom]
+            if indices:
+                i, index = indices[0]
+                b = index.box
+                if (len(indices) != 1 or index.mono or index.terminal or index.math_crop
+                        or len(index.fragments) != 1 or not index.text.isdecimal()
+                        or any(a.box.overlaps(b) for a in page.links)
+                        or abs(b.left-base.right) > .08*scale or height(b) >= .9*height(base)
+                        or b.bottom <= base.bottom or b.right > shaft.right
+                        or abs(base.left+b.right-shaft.left-shaft.right) > .2*scale):
+                    return
+                label = (Token(label), Token(index.text, script="sub"))
+                ids.append(i)
         sides = [[w for w in words if w.box.top < axis < w.box.bottom and 0 <= distance(w) < .68*scale]
                  for distance in (lambda w: shaft.left-w.box.right, lambda w: w.box.left-shaft.right)]
-        if any(not side or not any(len(w.text) <= 3 and any(c.isalnum() for c in w.text)
+        if any(not side or not any(w.expression == (Token("?"),)
+                                   or len(w.text) <= 3 and any(c.isalnum() for c in w.text)
                                    for w in side) for side in sides):
             return
         box = Rect(shaft.left,axis-.35*scale,shaft.right,axis+.35*scale)
-        if under:
-            token = Token(direction, above=label, below=under[0].text)
+        if under or isinstance(label, tuple):
+            token = Token(direction, above=label, below=under[0].text if under else "")
             words.append(TextFragment(direction, box, 0, styles=(None,), expression=(token,)))
         else:
             words.append(TextFragment(direction, box, 0, styles=(None,), above=label))

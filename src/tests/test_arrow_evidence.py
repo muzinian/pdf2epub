@@ -15,6 +15,20 @@ def recover(sheet, **options):
 
 
 class ArrowTests(unittest.TestCase):
+    def test_unknown_node_and_separate_arrow_subscript(self):
+        box = Rect(28,20,74,28)
+        center = replace(piece("?",48,19), styles=())
+        nodes = [line(piece("U",20,19)), line(center), line(piece("W",77,19))]
+        axes = ((Rect(30,24,45,24),"←"), (Rect(56,24,72,24),"→"))
+        labels = [line(piece("p",34,15,6,4)), line(piece("3",38,18,4,3))]
+        sheet = replace(page(nodes+labels, graphics=(box,)), arrows=axes)
+        body, _, _ = build(recover(sheet))
+        self.assertEqual("".join(body.find(".//{*}math").itertext()).rstrip("."), "U←p3?→W")
+        self.assertIsNotNone(body.find(".//{*}mover//{*}msub"))
+        for other in (replace(sheet, arrows=axes[:1]),
+                      replace(sheet, links=(Link(labels[1].box,"#p1"),))):
+            self.assertFalse(any(w.expression for l in recover(other).lines for w in l.fragments))
+
     def test_parallel_pair_needs_two_distinct_labels_and_matching_shafts(self):
         box = Rect(28, 19, 74, 30)
         nodes = [line(piece("U",20)), line(piece("V",48)), line(piece("W",77))]

@@ -164,8 +164,14 @@ def risk(lines, contents):
         return "formula"
     if any(l.mono for l in lines):
         return "code"
-    if any(re.search("[\ufffd\ue000-\uf8ff∑∫√∏∂∇∮]", l.text) for l in lines):
-        return "formula"
+    for line in lines:
+        if re.search("[\ufffd\ue000-\uf8ff]", line.text):
+            return "formula"
+        # Only waive the fallback for operators claimed by a reconstructed expression.
+        operators = re.findall("[∑∫√∏∂∇∮]", line.text)
+        if operators and operators != [c for w in line.fragments if w.expression
+                                       for c in w.text if c in "∑∫√∏∂∇∮"]:
+            return "formula"
     for a, b in zip(lines, lines[1:]):
         gap = b.box.left - a.box.right
         scale = max(height(a.box), height(b.box))
