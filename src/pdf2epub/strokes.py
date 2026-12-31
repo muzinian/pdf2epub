@@ -47,7 +47,7 @@ def square(box, strokes):
 
 def terminal_box(page, box):
     mark = square(box, page.strokes)
-    if not mark or mark.left < .72*page.bounds.right or any(a.box.overlaps(box) for a in page.links):
+    if not mark or mark.left < .72*page.bounds.right or any(a.box.overlaps(mark) for a in page.links):
         return
     mid = (mark.top + mark.bottom)/2
     row = [i for i, line in enumerate(page.lines) if line.absorbed_by is None and line.box.top < mid < line.box.bottom]
@@ -55,7 +55,11 @@ def terminal_box(page, box):
         return
     line = page.lines[row[0]]
     scale = line.box.bottom-line.box.top
-    if (line.box.right < mark.left and sentence_end(line)
+    last = line.fragments[-1] if line.fragments else None
+    linked_note = (last and last.text.isdecimal() and len(line.fragments)>1
+                   and line.fragments[-2].text.endswith((".", "!", "?"))
+                   and any(a.box.overlaps(last.box) for a in page.links))
+    if (line.box.right < mark.left and (sentence_end(line) or linked_note)
             and not line.mono and .3*scale < mark.bottom-mark.top < .95*scale):
         return row[0]
 

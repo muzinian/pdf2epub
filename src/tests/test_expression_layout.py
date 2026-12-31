@@ -12,7 +12,8 @@ from pdf2epub.mathematics import render_inline
 from pdf2epub.plugins.generic.markup import align_derivations
 from pdf2epub.reconstruction import reconstruct_page
 from pdf2epub.reflow import has_arrow_label
-from pdf2epub.strokes import apply_strokes
+from pdf2epub.strokes import apply_strokes, terminal_box
+from pdf2epub.visual import contents_rows
 from test_reconstruction import line, piece, page
 
 
@@ -78,3 +79,26 @@ class ExpressionTests(TestCase):
         self.assertEqual(len(doc.root.getElementsByTagName("mphantom")), 1)
         self.assertIs(doc.root.getElementsByTagName("a")[0], anchor)
         self.assertEqual(doc.root.getElementsByTagName("p")[-1].parentNode.nodeName, "body")
+
+    def test_note_after_stacked_relation_uses_local_baseline(self):
+        from pdf2epub.visual import script
+        marker = piece("2", 20, 21, 5)
+        source = line(piece("∼", 4, 18), piece("=", 4), piece(".", 15), marker)
+        self.assertEqual(script(marker, source), "sup")
+        baseline = piece("2", 20, 20, 10)
+        self.assertEqual(script(baseline, line(*source.fragments[:-1], baseline)), "")
+
+    def test_square_uses_ink_not_padding_to_check_link_collisions(self):
+        text = line(piece("end.", 10))
+        source = page([text])
+        x = source.bounds.right - 15
+        box = Rect(x-2, 19, x+8, 29)
+        strokes = (Rect(x,21,x+6,21), Rect(x,27,x+6,27), Rect(x,21,x,27), Rect(x+6,21,x+6,27))
+        for y, expected in ((20, 0), (24, None)):
+            source = replace(source, strokes=strokes, links=(Link(Rect(x,17,x+3,y), "#p2"),))
+            self.assertEqual(terminal_box(source, box), expected)
+
+    def test_linked_index_numbers_do_not_create_a_contents_section(self):
+        rows = [line(piece("name,", 10, y), piece("10", 80, y)) for y in (20, 40)]
+        links = tuple(Link(l.fragments[-1].box, "#p10") for l in rows)
+        self.assertFalse(contents_rows(replace(page(rows), links=links), [(0,), (1,)], set()))

@@ -38,6 +38,14 @@ def script(piece, line):
     center = (piece.box.top + piece.box.bottom) / 2 - line.box.top
     if center < 0.35 * scale or (height(piece.box) < .5*scale and center < .375*scale):
         return "sup"
+    # A stacked operator can raise the row top. Check a trailing note
+    # against the preceding punctuation before treating it as baseline text.
+    if (piece.text.isdecimal() and len(line.fragments) >= 2 and piece is line.fragments[-1]
+            and line.fragments[-2].text in (".", "!", "?")):
+        stop = line.fragments[-2].box
+        if (height(piece.box) < .6*height(stop) and piece.box.bottom <= stop.top+.6*height(stop)
+                and abs(piece.box.left-stop.right) < .15*scale):
+            return "sup"
     if center > 0.65 * scale:
         return "sub"
     return ""
@@ -87,7 +95,14 @@ def contents_rows(page, rows, titles):
         text = " ".join(page.lines[i].text for i in ids)
         title = text[:-len(label)].strip()
         box = envelope(page.lines[i].box for i in ids)
-        linked = any(a.target.startswith("#p") and a.box.overlaps(box) for a in page.links)
+        # A raised note or the last word of a sentence is not a page label.
+        if last.fragments and script(last.fragments[-1], last) == "sup":
+            continue
+        if len(ids) == 1 and title.endswith(",") and title_key(title) not in titles:
+            continue
+        label_box = last.fragments[-1].box if len(ids) == 1 and last.fragments else box
+        linked = any(a.target.startswith("#p") and a.box.overlaps(label_box)
+                     and a.target != f"#p{page.number}" for a in page.links)
         candidates[ids] = (last.box.right, linked or title_key(title) in titles)
     supported = [x for x, evidence in candidates.values() if evidence]
     if len(supported) < 2:
@@ -195,17 +210,20 @@ def row_block(page, ids, contents, titles):
     lines = [page.lines[i] for i in ids]
     source = Source(page.number, envelope(l.box for l in lines), ids)
     end_mark = "□" if len(lines) == 1 and lines[0].terminal else ""
-    if (len(lines) == 1 and not contents and lines[0].text.endswith((". △", ". □", ". ∎"))
-            and lines[0].box.right > page.bounds.right * .72 and lines[0].fragments
+    if (len(lines) == 1 and not contents and lines[0].text.endswith((" △", " □", " ∎"))
+            and lines[0].fragments and (lines[0].box.right > page.bounds.right * .72 or lines[0].text.endswith(". △")
+                or any(f.box.left > lines[0].box.right and f.box.overlaps(
+                    Rect(f.box.left, source.box.top, f.box.right, source.box.bottom))
+                       for f in page.side_figures))
             and lines[0].fragments[-1].text == lines[0].text[-1]
             and not any(a.box.overlaps(lines[0].fragments[-1].box) for a in page.links)):
         end_mark = lines[0].text[-1]
     if (len(lines) == 2 and not contents and lines[-1].text in ("△", "□", "∎", "◻")
-            and sentence_end(lines[0])
+            and (sentence_end(lines[0]) or any(w.expression for w in lines[0].fragments))
             and (lines[1].box.left > page.bounds.right * .72 or any(
                 f.box.top < lines[1].box.top < f.box.bottom and 0 < f.box.left-lines[1].box.right < 2*height(lines[0].box)
                 for f in page.side_figures))
-            and lines[1].box.left - lines[0].box.right > height(lines[0].box)
+            and lines[1].box.left > lines[0].box.right
             and not any(a.box.overlaps(lines[1].box) for a in page.links)):
         end_mark = lines[1].text
     reason = risk(lines[:1] if end_mark and len(lines) == 2 else lines, contents)
@@ -267,6 +285,18 @@ def regions(page, titles, outline, omitted=(), grids=()):
         hidden.update(figure.lines)
     rows = [tuple(i for i in ids if i not in hidden) for ids in visual_rows(page.lines)]
     rows = [ids for ids in rows if ids]
+    # A detached margin glyph must not widen a diagram to the page edge.
+    detached = []
+    for k, ids in enumerate(rows):
+        last = page.lines[ids[-1]]
+        if (last.text in ("△","□","∎") and not last.mono
+                and last.box.left > .8*page.bounds.right
+                and not any(a.box.overlaps(last.box) for a in page.links)
+                and not any(g.overlaps(last.box) for g in page.graphics)
+                and (len(ids) != 2 or any(g.overlaps(page.lines[ids[0]].box) for g in page.graphics))):
+            detached.append(ids[-1])
+            rows[k] = ids[:-1]
+    rows = [ids for ids in rows if ids]
     contents = contents_rows(page, rows, outline)
     protected = {}
     for role, source in grids:
@@ -308,6 +338,10 @@ def regions(page, titles, outline, omitted=(), grids=()):
                and page.lines[b.source.lines[-1]].terminal == rect for b in blocks):
             continue
         add_image(blocks, Block("image", Source(page.number, rect), role="graphic"))
+    for i in detached:
+        line = page.lines[i]
+        pos = next((k for k,b in enumerate(blocks) if b.source.box.top > line.box.bottom),len(blocks))
+        blocks.insert(pos, Block("line", Source(page.number,line.box,(i,)), line.text, end_mark=line.text))
     return blocks
 
 
