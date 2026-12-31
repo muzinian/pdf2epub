@@ -79,3 +79,5 @@ diagrams = true
 `scale` 为正文行高，单位为 PDF 点。被字形遮住的箭杆需专版通过 `prepare_page` 核对。箭头的 `Token.above` 和 `Token.below` 可使用单个字符串或一组 Token。字符串按一个标识符处理。下标和上标需明确提供，如 `above=(Token("u"), Token("2", script="sub"))`。不凭数字相邻关系推断脚标。
 
 规则迁入通用引擎时应能用自制样本复现，并能区分反例。数字与箭头相邻、文字出现在图形旁边等单一信号不足以改写内容。
+
+后续设计见[可选专业 Pass](OPTIONAL-PASSES.md)和[来源归属与原文保护](SOURCE-OWNERSHIP.md)。提案中的新参数和来源检查尚未实现。
