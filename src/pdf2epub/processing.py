@@ -67,7 +67,7 @@ def analyze(raw):
     )
 
 
-def layout(page, report, titles=(), outline=(), omitted=()):
+def layout(page, report, titles=(), outline=(), omitted=(), grids=()):
     if page.white and not (page.lines or page.interactive or page.links or page.graphics):
         report.records.append(dict(kind="blank_page", page=page.number, label=page.label, proof="white"))
         return []
@@ -75,7 +75,7 @@ def layout(page, report, titles=(), outline=(), omitted=()):
         reason = "Rotated page" if page.rotation else "No extractable text"
         report.warn(page.number, reason, code="layout.page_image", action="page_image", degraded=True)
         return [Block("image", Source(page.number, page.bounds, tuple(range(len(page.lines)))))]
-    blocks = regions(page, titles, outline, omitted)
+    blocks = regions(page, titles, outline, omitted, grids)
     for block in blocks:
         if block.kind == "image" and block.role not in ("code", "columns"):
             report.warn(page.number, "Preserved region", code="layout." + block.role,
@@ -168,7 +168,7 @@ def continuous(page, previous, block, edges=None, starts=()):
     return not separate_links(page, last, first)
 
 
-def recover(page, blocks, report, *, body_height):
+def recover(page, blocks, report, *, body_height, flags=None):
     result = []
     edges = margin(page, body_height)
     quotes = epigraph_lines(page, edges)
@@ -185,13 +185,18 @@ def recover(page, blocks, report, *, body_height):
             prev.source = Source(page.number, envelope((prev.source.box, block.source.box)),
                                  prev.source.lines + block.source.lines)
         else:
-            recovery = recover_structure(page, block, len(result) + 1)
+            recovery = recover_structure(page, block, len(result) + 1, flags=flags)
             result.extend(recovery.blocks)
             report.records.extend(dict(kind="recovery", page=page.number, **asdict(r))
                                   for r in recovery.records)
             if block.kind == "image" and block.role in ("code", "columns") and not recovery.records:
-                report.warn(page.number, "Insufficient grid evidence", code="layout." + block.role,
-                            bounds=asdict(block.source.box), action="crop", degraded=True)
+                name = "code" if block.role == "code" else "tables"
+                if flags and not getattr(flags, name):
+                    report.records.append(dict(kind="protected_grid", page=page.number,
+                                               lines=block.source.lines, owner=name, action="crop"))
+                else:
+                    report.warn(page.number, "Insufficient grid evidence", code="layout." + block.role,
+                                bounds=asdict(block.source.box), action="crop", degraded=True)
     result = mark_notes(page, result, report)
     for block in result:
         if block.kind == "paragraph" and not block.role:
@@ -238,7 +243,7 @@ def navigation(raw, pages):
     return headings or [(1, p.number, p.label) for p in raw.pages]
 
 
-def compose(raw, rules, report):
+def compose(raw, rules, report, *, choices=None, grids=None):
     pages = {}
     omitted = {}
     separators = note_rules(raw.pages, rules.body_height)
@@ -252,8 +257,10 @@ def compose(raw, rules, report):
         page, excluded = remove_margins(page, heads.get(page.number), rules.body_height,
                                         report, separators[page.number])
         omitted[page.number] = excluded
-        blocks = layout(page, report, titles[page.number], outline, excluded)
-        pages[page.number] = recover(page, blocks, report, body_height=rules.body_height)
+        blocks = layout(page, report, titles[page.number], outline, excluded,
+                        grids.get(page.number, ()) if grids else ())
+        flags = choices[page.number] if choices else rules.profile
+        pages[page.number] = recover(page, blocks, report, body_height=rules.body_height, flags=flags)
         for figure in page.side_figures:
             groups = pages[page.number]
             after = next((i for i, b in enumerate(groups) if b.source.box.top >= figure.box.bottom),

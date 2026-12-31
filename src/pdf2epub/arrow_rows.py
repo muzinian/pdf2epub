@@ -3,7 +3,8 @@
 from dataclasses import replace
 import re
 
-from .domain import Rect, TextFragment, Token
+from .domain import Candidate, Claim, Rect, Source, TextFragment, Token
+from .ownership import resolve_candidates
 from .visual import envelope, height
 
 
@@ -39,7 +40,13 @@ def glyph_labels(page, scale, hidden):
             if (any(a.box.overlaps(bounds) for a in page.links)
                     or any(g.overlaps(bounds) for g in page.graphics)):
                 continue
-            yield i, j, word, replace(word, text=direction, styles=(None,), above=label.text)
+            if i == j:
+                continue
+            spans = ((i, line.fragments.index(word), 0, len(word.text)), (j, 0, 0, len(label.text)))
+            claim = Claim(page.number, (i, j), spans, arrows=(page.arrows.index(matches[0]),))
+            arrow = replace(word, text=direction, styles=(None,), above=label.text)
+            yield Candidate("math_diagrams", claim, "arrow_label", (word, arrow),
+                            Source(page.number, bounds, (i, j)))
 
 
 def aligned_shafts(shafts, scale, pair_symbol):
@@ -211,22 +218,30 @@ def protrusion(page, rect, scale):
                for l in page.lines if l.box.overlaps(rect) for w in l.fragments)
 
 
-def recover_arrows(page, scale, hidden, report, pair_symbol):
+def recover_arrows(page, scale, hidden, report, pair_symbol, *, recognize=True):
     lines = list(page.lines)
-    for i,j,base,arrow in glyph_labels(page,scale,hidden):
+    labels = glyph_labels(page, scale, hidden) if recognize else ()
+    protected = set()
+    for proposal in resolve_candidates(labels, report, protect=protected):
+        i, j = proposal.claim.lines
+        base, arrow = proposal.structure
         if lines[j].absorbed_by is not None:
             continue
         words = tuple(arrow if w is base else w for w in lines[i].fragments)
         lines[i] = replace(lines[i], fragments=words, text=" ".join(w.text for w in words))
         lines[j] = replace(lines[j], text="", fragments=(), absorbed_by=i)
         report.records.append(dict(kind="arrow_label", page=page.number, lines=(i,j)))
+    for i in protected:
+        lines[i] = replace(lines[i], math_crop=True)
     page = replace(page, lines=tuple(lines))
-    for rect in page.graphics:
+    proposals = []
+    removed = set()
+    for index, rect in enumerate(page.graphics):
         if protrusion(page, rect, scale):
-            page = replace(page, graphics=tuple(b for b in page.graphics if b != rect))
+            removed.add(index)
             report.records.append(dict(kind="glyph_edge", page=page.number, bounds=vars(rect)))
             continue
-        result = recovered_chain(page,rect,scale,hidden,pair_symbol)
+        result = recovered_chain(page,rect,scale,hidden,pair_symbol) if recognize else None
         kind = "arrow_chain"
         if not result:
             kind = "inline_diagram"
@@ -234,14 +249,24 @@ def recover_arrows(page, scale, hidden, report, pair_symbol):
         if not result:
             continue
         ids, words = result
-        main = max(ids,key=lambda i:len(lines[i].text))
         if any(l.absorbed_by in ids for l in lines):
             continue
+        axes = tuple(k for k, (shaft, _) in enumerate(page.arrows)
+                     if rect.top < shaft.top < rect.bottom and rect.left <= shaft.left < shaft.right <= rect.right)
+        claim = Claim(page.number, tuple(ids), graphics=(index,), arrows=axes)
+        proposals.append(Candidate("math_diagrams" if kind == "arrow_chain" else "layout",
+                                   claim, kind, tuple(words), Source(page.number, rect, tuple(ids))))
+    for proposal in resolve_candidates(proposals, report):
+        ids, words = proposal.claim.lines, proposal.structure
+        rect, kind = proposal.fallback.box, proposal.rule
+        main = max(ids, key=lambda i:len(lines[i].text))
         for i in ids:
             if i != main:
                 lines[i] = replace(lines[i],text="",fragments=(),absorbed_by=main)
         lines[main] = replace(lines[main],text=" ".join(w.text for w in words),fragments=tuple(words),
                               box=envelope(w.box for w in words))
-        page = replace(page, lines=tuple(lines), graphics=tuple(b for b in page.graphics if b != rect))
-        report.records.append(dict(kind=kind, page=page.number, lines=ids, bounds=vars(rect)))
-    return page
+        removed.update(proposal.claim.graphics)
+        report.records.append(dict(kind=kind, page=page.number, lines=ids, bounds=vars(rect),
+                                   arrows=proposal.claim.arrows, graphics=proposal.claim.graphics))
+    return replace(page, lines=tuple(lines),
+                   graphics=tuple(g for i, g in enumerate(page.graphics) if i not in removed))

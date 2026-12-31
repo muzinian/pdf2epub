@@ -146,6 +146,16 @@ def crop(ctx):
     return CheckResult.review(issues)
 
 
+def ownership(ctx):
+    from .ownership import verify_archive
+
+    record = next((r for r in ctx.records if r.get("kind") == "source_coverage"), None)
+    if not record or record.get("version") != 1 or not record.get("signatures"):
+        return CheckResult.skip("Unknown source ownership: no verified carrier records")
+    verify_archive(ctx.epub, ctx.inspection, record["signatures"])
+    return CheckResult()
+
+
 def plugin_checks(plugin):
     return tuple(getattr(plugin, "validation_passes", lambda: ())())
 
@@ -160,6 +170,7 @@ def run(ctx, plugin, report, folder, level, extra):
         ValidationPass("calibre", lambda c: images(c, folder, True)),
     ]
     selected = set(extra) | {p.id for p in passes[: level * 2]}
+    passes.append(ValidationPass("ownership", ownership))
     passes.extend(plugin_checks(plugin))
     ids = [p.id for p in passes]
     if len(ids) != len(set(ids)) or selected.difference(ids):

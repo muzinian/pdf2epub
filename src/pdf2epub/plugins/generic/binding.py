@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 import re
 
 from ...domain import Link, TextFragment
+from ...mathematics import inline_parts
 from ...visual import contains_center, script, spaces
 
 
@@ -16,6 +17,7 @@ class Run:
     script: str = ""
     italic: bool = False
     words: list = field(default_factory=list)
+    parts: tuple = ()
 
 
 def words(page, block):
@@ -184,9 +186,28 @@ def image_carriers(page, blocks, bindings, result):
             result[index].append(Run("", link))
 
 
-def bind(page, blocks, report, destinations=None):
+def plan_inline(page, block, runs, enabled, report, index):
+    # Link ranges and image boundaries are known before grouping math tokens.
+    for n, run in enumerate(runs):
+        if not run.words or run.words[0][1].inline_crop:
+            continue
+        if not any(w.expression or w.above or w.fraction or w.styles or w.overlines
+                   or w.join_hyphen or "̃" in w.text or "≅" in w.text for _, w, _ in run.words):
+            continue
+        run.parts = inline_parts(run.words, enabled and block.kind != "contents")
+        spans = [(i, len(items)) for i, (formula, items) in enumerate(run.parts) if formula]
+        if spans:
+            report.records.append(dict(kind="inline_math", page=page.number, lines=block.source.lines,
+                                       block=index, run=n, spans=spans))
+
+
+def bind(page, blocks, report, destinations=None, *, math=True, eligible=None):
     bindings = [set() for _ in page.links]
     result = [runs_for(page, block, i, bindings, destinations, report) for i, block in enumerate(blocks)]
+    for index, (block, runs) in enumerate(zip(blocks, result, strict=True)):
+        enabled = math and (eligible is None or not eligible.isdisjoint(block.source.lines)
+                            or any(page.lines[i].absorbed_by in block.source.lines for i in eligible))
+        plan_inline(page, block, runs, enabled, report, index)
     image_carriers(page, blocks, bindings, result)
     seen = set()
     for i, (link, carriers) in enumerate(zip(page.links, bindings, strict=True), 1):

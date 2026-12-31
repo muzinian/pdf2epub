@@ -261,16 +261,31 @@ def wrapped_entry(previous, block, outline):
             and -0.2 * height(a) <= b.top - a.bottom <= height(a))
 
 
-def regions(page, titles, outline, omitted=()):
+def regions(page, titles, outline, omitted=(), grids=()):
     hidden = set(omitted)
     for figure in page.side_figures:
         hidden.update(figure.lines)
     rows = [tuple(i for i in ids if i not in hidden) for ids in visual_rows(page.lines)]
     rows = [ids for ids in rows if ids]
     contents = contents_rows(page, rows, outline)
+    protected = {}
+    for role, source in grids:
+        if any(i in hidden or page.lines[i].absorbed_by is not None for i in source.lines):
+            continue
+        hits = [ids for ids in rows if set(ids).intersection(source.lines)]
+        if (not any(ids in contents for ids in hits)
+                and tuple(i for ids in hits for i in ids) == source.lines):
+            for ids in hits:
+                protected[ids] = (role, source)
     blocks = []
     previous = None
     for ids in reading_order(page, rows, contents):
+        if ids in protected:
+            role, source = protected[ids]
+            if ids[0] == source.lines[0]:
+                blocks.append(Block("image", source, role=role))
+            previous = None
+            continue
         block = row_block(page, ids, ids in contents, titles)
         if previous and wrapped_entry(previous, block, outline):
             start = blocks.pop()

@@ -6,6 +6,7 @@ from pathlib import Path
 from . import pdf
 from .api import CheckContext, Compilation
 from .compiler import Compiler
+from .ownership import verify_carriers
 from .configuration import Configurations
 from .imaging import renderer
 from .domain import ConversionReport
@@ -55,6 +56,7 @@ def validate_draft(draft, result, report, checks, reference):
     inspection = verify(draft)
     if len(inspection[2]) != len(data.raw_document.pages):
         raise ValueError("Missing physical pages")
+    verify_carriers(result.book, draft, inspection, report)
     fingerprint = digest(draft)
     ctx = CheckContext(
         epub=draft, inspection=inspection, raw_document=data.raw_document,
@@ -74,7 +76,9 @@ def record_compilation(result, root, info, report):
     if result.fallback:
         info.update(reason="unsupported_layout")
     info.update(effective_plugin=result.plugin.id)
-    save_json(root / "analysis.json", result.inputs.analysis)
+    analysis = dict(result.inputs.analysis)
+    analysis["recognition"] = getattr(result.book, "_scan_analysis", {"status": "independent"})
+    save_json(root / "analysis.json", analysis)
     report.records.extend(result.book.records)
     report.findings.extend(result.book.diagnostics)
 
@@ -90,6 +94,7 @@ def run(
     work=None,
     reference=None,
     prepare_only=False,
+    recognition=None,
     bind=False,
     overwrite=False,
     ask=None,
@@ -126,11 +131,11 @@ def run(
             resources = inputs(plugin)
             with build_folder(root / "cache", work, state) as folder:
                 raw = replace(extract(source, folder, jobs, report), digest=state["sha256"])
-                compiler = Compiler(generic, configs, source, folder, jobs, raw, renderer(source, raw, folder))
+                compiler = Compiler(generic, configs, source, folder, jobs, raw, renderer(source, raw, folder), recognition)
                 stage = "configuration"
                 context = compiler.prepare(plugin)
                 if prepare_only:
-                    save_json(root / "analysis.json", context.analysis)
+                    save_json(root / "analysis.json", compiler.preview(plugin, context))
                     save_json(root / "report.json", outcome(info, report, "prepared"))
                     return
                 stage = "compile"

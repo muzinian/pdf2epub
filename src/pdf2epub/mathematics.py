@@ -266,9 +266,8 @@ def formula(items):
     if any(sum(t.value == a for t in expr) != sum(t.value == b for t in expr)
            for a,b in ("()", "[]", "{}", "⟨⟩")):
         return
-    result = mathml(expr)
-    if result:
-        return start, end, expr[0].gap + result
+    if math_row(expr) is not None:
+        return start, end
 
 
 def plain(items, body):
@@ -300,10 +299,10 @@ def plain(items, body):
         yield first.gap + content
 
 
-def render_inline(words, body="serif", allow_math=True):
+def inline_parts(words, allow_math=True):
     """Each word supplies its original leading space, fragment and script position."""
     if not allow_math:
-        return "".join(plain(fragments(words), body))
+        return ((False, tuple(fragments(words))),)
     items = list(tokens(words))
     result, pending = [], []
     def mathematical(index):
@@ -324,9 +323,28 @@ def render_inline(words, body="serif", allow_math=True):
         if not match:
             pending.extend(parts)
             continue
-        start, end, markup = match
-        result.extend(plain(pending + parts[:start], body))
-        result.append(markup)
+        start, end = match
+        if pending or start:
+            result.append((False, tuple(pending + parts[:start])))
+        result.append((True, tuple(parts[start:end])))
         pending = parts[end:]
-    result.extend(plain(pending, body))
+    if pending:
+        result.append((False, tuple(pending)))
+    return tuple(result)
+
+
+def serialize_parts(parts, body):
+    result = []
+    for mathematical, items in parts:
+        if mathematical:
+            markup = mathml(items)
+            if not markup:
+                raise ValueError("Invalid approved expression")
+            result.append(items[0].gap + markup)
+        else:
+            result.extend(plain(items, body))
     return "".join(result)
+
+
+def render_inline(words, body="serif", allow_math=True):
+    return serialize_parts(inline_parts(words, allow_math), body)

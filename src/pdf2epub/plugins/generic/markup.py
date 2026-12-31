@@ -3,7 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from html import escape
 
-from ...mathematics import render_inline
+from ...mathematics import serialize_parts
 from ...typography import body_family
 from .binding import bind
 from .continuations import connect, repair_wraps, vocabulary
@@ -75,21 +75,21 @@ def toc(outline, destinations):
             '<nav epub:type="page-list" hidden="hidden"><ol>' + pages + "</ol></nav>")
 
 
-def inline(run, links, page, family="serif", allow_math=True, images=None):
+def inline(run, links, page, family="serif", images=None):
     crop = run.words[0][1].inline_crop if run.words else None
     if crop:
         src = images[Source(page, crop)]
         word = run.words[0][1]
         size = min(5, (crop.bottom-crop.top)/word.size) if word.size else 1
         return (run.prefix + f'<img class="inline-formula" src="{src}" '
-                f'alt="{escape(run.text)}" style="height:{size:g}em"/>')
+                f'alt="{escape(word.crop_alt or run.text)}" style="height:{size:g}em"/>')
     text = escape(run.text)
     if run.italic:
         text = f"<em>{text}</em>"
     if run.script:
         text = f"<{run.script}>{text}</{run.script}>"
-    if any(word.expression or word.above or word.fraction or word.styles or word.overlines or word.join_hyphen or "̃" in word.text or "≅" in word.text for _, word, _ in run.words):
-        text = render_inline(run.words, family, allow_math)
+    if run.parts:
+        text = serialize_parts(run.parts, family)
     link = run.link
     if link and link.target.startswith("#p"):
         dest = link.target[1:]
@@ -139,6 +139,11 @@ def render_images(doc, raw, result, render, dpi, jobs, report):
 
     def crop(source):
         resolution, _ = tasks[source]
+        box = source.box
+        bounds = next(p.bounds for p in raw.pages if p.number == source.page)
+        if not (bounds.left <= box.left < box.right <= bounds.right
+                and bounds.top <= box.top < box.bottom <= bounds.bottom):
+            raise ValueError(f"Page {source.page}: crop outside source")
         return render(source.page, source.box, resolution)
 
     images = {}
@@ -170,7 +175,7 @@ def image_hit(run, crop, page, links):
     return f'<a href="{escape(target)}" style="{style}" aria-label="{escape(label)}"></a>'
 
 
-def block_markup(block, attrs, runs, links, images, page, family="serif", *, math=True):
+def block_markup(block, attrs, runs, links, images, page, family="serif"):
     if block.kind == "image":
         source = block.crop_source
         width = 100 * (source.box.right - source.box.left) / page.bounds.right
@@ -195,7 +200,7 @@ def block_markup(block, attrs, runs, links, images, page, family="serif", *, mat
     visible = [r for r in runs if not r.label]
     if block.end_mark and visible and visible[-1].text == block.end_mark and not visible[-1].link:
         visible.pop()
-    parts = [inline(r, links, page.number, family, math and block.kind != "contents", images) for r in visible]
+    parts = [inline(r, links, page.number, family, images) for r in visible]
     if (block.role in ("item", "hanging") and len(parts) > 1
             and runs[0].text == block.text.split(maxsplit=1)[0]):
         parts[0] = '<span class="marker">' + parts[0] + '</span>'
@@ -277,7 +282,7 @@ def layout_math(document):
         wrapper.appendChild(node)
 
 
-def compile_document(doc, raw, render, dpi, report, jobs=1, *, math=True):
+def compile_document(doc, raw, render, dpi, report, jobs=1, *, math=True, choices=None, math_regions=None):
     result = Compilation(
         doc.title, "urn:sha256:" + raw.digest, doc.language, (doc.author,) if doc.author else ()
     )
@@ -302,10 +307,11 @@ def compile_document(doc, raw, render, dpi, report, jobs=1, *, math=True):
         omitted = doc.omitted_lines.get(n, ())
         check_coverage(page, blocks, omitted)
         page = repair_wraps(page, blocks, lexicon, report)
-        runs = bind(page, blocks, report, destinations)
+        runs = bind(page, blocks, report, destinations, math=choices[n].math if choices else math,
+                    eligible=(math_regions or {}).get(n))
         for i, b in enumerate(blocks):
             attrs = destinations.attributes(result, n, i)
-            body.append(block_markup(b, attrs, runs[i], links, images, page, family, math=math))
+            body.append(block_markup(b, attrs, runs[i], links, images, page, family))
         document = result.add_document(
             LogicalDocument.from_body(key, "".join(body), doc.title, doc.language)
         )

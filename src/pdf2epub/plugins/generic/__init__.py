@@ -2,7 +2,7 @@
 
 import re
 
-from ...reflow import ReflowProfile
+from ...recognition import PASSES, Request, plan, resolve
 from ...configuration import ignore_unknown, read_config, setting_warning
 
 from .rules import Settings, valid_dpi
@@ -19,7 +19,7 @@ def generate_config(context):
     ).encode()
 
 
-def prepare(raw, analysis, config, warn=None):
+def prepare(raw, analysis, config, warn=None, *, request=Request(), limits=None):
     from ...domain import ConversionReport
 
     warn = warn or ConversionReport().warn
@@ -48,9 +48,9 @@ def prepare(raw, analysis, config, warn=None):
     recognition = data.get("recognition", {})
     if not isinstance(recognition, dict):
         raise ValueError("recognition must be a table")
-    ignore_unknown(recognition, {"math", "diagrams"}, "recognition.", warn)
-    features = {key: recognition.get(key, True) for key in ("math", "diagrams")}
-    settings.profile = ReflowProfile(**features)
+    ignore_unknown(recognition, {"profile", "diagrams", *PASSES}, "recognition.", warn)
+    settings.selection = resolve(recognition, request, limits)
+    settings.profile = settings.selection.profile
     for index, entry in enumerate(rows, 1):
         settings.add(entry, f"render.overrides[{index}]", raw.pages)
     return settings
@@ -58,6 +58,13 @@ def prepare(raw, analysis, config, warn=None):
 
 id = "generic"
 api_version = 2
+
+
+def preview(context):
+    rules = prepare(context.raw_document, context.analysis, context.config, context.warn,
+                    request=context.recognition)
+    frozen = plan(context.raw_document, rules.selection, context.unavailable)
+    return dict(context.analysis, recognition=dict(frozen.analysis(), plan=frozen.record()))
 
 
 def compile(context, *, profile=None):
@@ -68,19 +75,21 @@ def compile(context, *, profile=None):
 
     report = ConversionReport()
     raw = context.raw_document
-    rules = prepare(raw, context.analysis, context.config, context.warn)
-    if profile is None:
-        profile = rules.profile
-    else:
-        from dataclasses import replace
-        profile = replace(profile, math=profile.math and rules.profile.math,
-                          diagrams=profile.diagrams and rules.profile.diagrams)
-    report.records.append(dict(kind="recognition", math=profile.math, diagrams=profile.diagrams,
-                               edition=profile.prepare_page is not None))
-    raw = reconstruct(raw, rules.body_height, report, profile)
-    doc = compose(raw, rules, report)
-    rules.match_crops(doc, raw)
-    result = compile_document(doc, raw, context.render, rules.resolution, report, context.jobs, math=profile.math)
+    rules = prepare(raw, context.analysis, context.config, context.warn,
+                    request=context.recognition, limits=profile)
+    frozen = plan(raw, rules.selection, context.unavailable)
+    choices = {e.page: frozen.flags(e) for e in frozen.evidence}
+    rebuilt = reconstruct(raw, rules.body_height, report, rules.profile, choices=choices)
+    doc = compose(rebuilt, rules, report, choices=choices,
+                  grids={e.page: e.grids for e in frozen.evidence})
+    rules.match_crops(doc, rebuilt)
+    result = compile_document(doc, rebuilt, context.render, rules.resolution, report,
+                              context.jobs, choices=choices, math_regions=frozen.math_regions())
+    result._scan_analysis = frozen.analysis()
+    from ...ownership import decisions
+    outcomes = decisions(frozen, raw, report.records)
+    report.records.insert(0, frozen.record(outcomes))
+    report.records.extend(outcomes)
     rules.report_unused()
     result.records.extend(report.records)
     result.diagnostics.extend(report.findings)

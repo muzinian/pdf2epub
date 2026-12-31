@@ -78,6 +78,8 @@ class Token:
     below: str | tuple["Token", ...] = ""
     children: tuple["Token", ...] = ()
     explicit: bool = False
+    # Rows of cells, each containing a complete list of math tokens.
+    rows: tuple[tuple[tuple["Token", ...], ...], ...] = ()
 
     @property
     def special(self):
@@ -108,6 +110,7 @@ class TextFragment:
     fraction: tuple[str, str] | None = None
     above: str = ""
     expression: tuple[Token, ...] = ()
+    crop_alt: str = ""
 
 
 @dataclass(frozen=True)
@@ -267,3 +270,42 @@ class ConversionReport:
     @property
     def warnings(self):
         return [f for f in self.findings if f["severity"] == Severity.WARNING]
+
+
+@dataclass(frozen=True)
+class Claim:
+    page: int
+    lines: tuple[int, ...]
+    # Original (line, fragment, start, stop), only when independently known.
+    spans: tuple[tuple[int, int, int, int], ...] = ()
+    graphics: tuple[int, ...] = ()
+    strokes: tuple[int, ...] = ()
+    arrows: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
+class Candidate:
+    name: str
+    claim: Claim
+    rule: str
+    structure: object
+    fallback: Source
+
+
+@dataclass(frozen=True)
+class Decision:
+    name: str
+    claim: Claim
+    decision: str
+    rule: str
+    owner: str
+    block: int | None = None
+
+    def record(self, requested):
+        return {"kind": "recognition_decision", "pass": self.name, "page": self.claim.page,
+                "lines": self.claim.lines, "requested": requested, "decision": self.decision,
+                **{key: getattr(self.claim, key) for key in ("spans", "arrows", "graphics", "strokes")
+                   if getattr(self.claim, key)},
+                "rule": self.rule, "owner": self.owner, "block": self.block,
+                "reason": ("owned_by_" + self.owner if self.decision == "rejected"
+                           else "insufficient_evidence" if self.decision == "fallback" else self.rule)}

@@ -13,6 +13,7 @@ from pdf2epub.api import Reference, Symbol, UnsupportedLayout
 from pdf2epub.domain import ConversionReport, Line, Link, Page, RawDocument, Rect
 from pdf2epub.epub.writer import link
 from pdf2epub.loader import load
+from pdf2epub.recognition import Request
 from pdf2epub.plugins import generic
 from pdf2epub.verify import verify
 from pdf2epub.workspace import clean_book
@@ -69,6 +70,86 @@ class ExternalTests(unittest.TestCase):
 
     def state(self):
         return json.loads((self.root / "metadata.json").read_text())
+
+    def test_delegated_correction_and_final_scan(self):
+        self.run_book(recognition=Request.parse("mathematics", ["math_diagrams=off"]))
+        self.scan.assert_called_once()
+        records = json.loads((self.root / "report.json").read_text())["records"]
+        self.assertEqual([r["math_diagrams"] for r in records if r.get("kind") == "recognition"], [False])
+        self.assertIn("verified", [r["status"] for r in records if r.get("kind") == "source_coverage"])
+        self.assertIn(b"See appendix", ZipFile(self.output).read("p1.xhtml"))
+
+    def test_preview_does_not_force_delegation_or_edit_settings(self):
+        self.run_book(prepare_only=True, recognition=Request("general"))
+        pending = json.loads((self.root / "analysis.json").read_text())["recognition"]
+        self.assertEqual(pending["status"], "pending")
+        self.scan.assert_not_called()
+        self.run_book(generic, prepare_only=True, recognition=Request("general"))
+        active = json.loads((self.root / "analysis.json").read_text())["recognition"]
+        self.assertEqual(active["plan"]["profile"], "general")
+        self.assertFalse(active["plan"]["math_diagrams"])
+        self.assertNotIn("profile", (self.root / "configs/generic.toml").read_text())
+        self.scan.assert_called_once()
+        self.assertFalse(self.output.exists())
+
+    def test_only_selected_delegation_supplies_decisions(self):
+        def choose(context):
+            unused = context.compile_generic()
+            unused.records.append({"kind": "discarded"})
+            return context.compile_generic()
+
+        with patch.object(self.plugin, "compile", choose):
+            self.run_book(recognition=Request("auto"))
+        self.scan.assert_called_once()
+        records = json.loads((self.root / "report.json").read_text())["records"]
+        kinds = [r.get("kind") for r in records]
+        self.assertEqual(kinds.count("recognition"), 1)
+        self.assertNotIn("discarded", kinds)
+
+    def test_independent_rejects_unsupported_options_without_scan(self):
+        with self.assertRaisesRegex(ValueError, "Independent compiler"):
+            self.run_book(load(EXAMPLES / "independent.py", generic), recognition=Request("auto"))
+        self.scan.assert_not_called()
+        self.assertFalse(self.output.exists())
+
+    def test_fallback_preserves_per_call_choices(self):
+        with patch.object(self.plugin, "compile", side_effect=UnsupportedLayout("layout")):
+            self.run_book(recognition=Request.parse(None, ["tables=off"]))
+        self.scan.assert_called_once()
+        record, = [r for r in self.book.records if r["kind"] == "recognition"]
+        self.assertEqual(record["passes"]["tables"]["source"], "cli")
+        self.assertFalse(record["tables"])
+
+    def test_source_coverage_requires_history_and_an_intact_ledger(self):
+        from pdf2epub.api import CheckContext
+
+        self.assertEqual(passes.ownership(CheckContext(epub=self.output, inspection=None)).status, "SKIP")
+
+        def discard(context):
+            book = context.compile_generic()
+            book.records.clear()
+            return book
+
+        with patch.object(self.plugin, "compile", discard):
+            with self.assertRaisesRegex(ValueError, "ownership records"):
+                self.run_book()
+            self.assertFalse(self.output.exists())
+
+    def test_final_carrier_check_at_level_zero(self):
+        def corrupt(context):
+            book = context.compile_generic()
+            node = book.documents[1].root.getElementsByTagName("p")[0]
+            if duplicate:
+                node.parentNode.appendChild(node.cloneNode(True))
+            else:
+                node.parentNode.removeChild(node)
+            return book
+
+        for duplicate in (False, True):
+            with self.subTest(duplicate=duplicate), patch.object(self.plugin, "compile", corrupt):
+                with self.assertRaisesRegex(ValueError, "carrier"):
+                    self.run_book()
+                self.assertFalse(self.output.exists())
 
     def test_text(self):
         self.run_book()

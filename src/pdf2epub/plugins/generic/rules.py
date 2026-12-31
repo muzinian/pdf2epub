@@ -3,6 +3,7 @@
 from collections import defaultdict
 from dataclasses import dataclass, field
 
+from ...recognition import Selection
 from ...api import ReflowProfile, Rect, Source, WarningHandler, setting_warning
 
 # Less than one analysis pixel. Never choose a nearest neighbour among several hits.
@@ -45,6 +46,7 @@ class Settings:
     used: set = field(default_factory=set)
 
     profile: ReflowProfile = ReflowProfile()
+    selection: Selection | None = None
 
     def add(self, entry, path, pages):
         def reject(field, value, reason):

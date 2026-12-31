@@ -14,6 +14,7 @@ from .domain import ConversionReport
 from .loader import load
 from .plugins import generic
 from .processing import analyze
+from .recognition import PRESETS, Request
 from .verify import compare, verify
 from .workspace import OutputExists, clean_book, digest, published_report
 
@@ -98,6 +99,9 @@ def main():
     cli.add_argument("--calibre-check", action="store_true")
     cli.add_argument("-C", "--check", type=int, choices=range(4), default=1)
     cli.add_argument("--pass", dest="extra", action="append", default=[])
+    cli.add_argument("--profile", choices=PRESETS, help="Recognition preset for this conversion")
+    cli.add_argument("--recognize", action="append", default=[], metavar="PASS=MODE",
+                     help="Override math, math_diagrams, code or tables (on, auto, off)")
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument("--verify", type=Path)
     mode.add_argument("--prepare-only", action="store_true")
@@ -109,6 +113,12 @@ def main():
         from .doctor import diagnose
 
         sys.exit(0 if diagnose() else 1)
+    try:
+        recognition = Request.parse(args.profile, args.recognize)
+    except ValueError as exc:
+        cli.error(str(exc))
+    if recognition.explicit and (args.verify or args.clean):
+        cli.error("Recognition options require conversion or --prepare-only")
     if args.source and args.pdf:
         cli.error("Specify either PDF or --pdf")
     source = args.source or args.pdf
@@ -148,6 +158,7 @@ def main():
         work=args.work.resolve() if args.work else None,
         reference=args.reference,
         prepare_only=args.prepare_only,
+        recognition=recognition,
         bind=args.bind,
         overwrite=args.overwrite,
         ask=confirm,

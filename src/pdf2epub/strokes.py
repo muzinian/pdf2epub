@@ -107,7 +107,9 @@ def numeric_fraction(line, bar):
 
 
 def apply_strokes(page, report, *, math=True):
-    if not page.strokes or page.rotation:
+    if page.rotation:
+        return page
+    if not page.strokes and not any(w.digit_stack for l in page.lines for w in l.fragments):
         return page
     lines = list(page.lines)
     for box in page.graphics:
@@ -115,8 +117,6 @@ def apply_strokes(page, report, *, math=True):
         if index is not None and not lines[index].terminal:
             lines[index] = replace(lines[index], terminal=box)
             report.records.append(dict(kind="end_mark", page=page.number, line=index, symbol="□"))
-    if not math:
-        return replace(page, lines=tuple(lines))
     for bar in page.strokes:
         if bar.bottom-bar.top > .03 or any(b.overlaps(bar) for b in page.graphics):
             continue
@@ -125,6 +125,25 @@ def apply_strokes(page, report, *, math=True):
                      and (f := numeric_fraction(line, bar))]
         if len(fractions) == 1:
             i, lines_i = fractions[0]
+            if not math:
+                # Never flatten a vertical stack into adjacent decimal digits.
+                parts = list(lines_i.fragments)
+                index = next(j for j, w in enumerate(parts) if w.fraction)
+                fraction = parts[index]
+                box = fraction.box
+                crop = Rect(min(box.left, bar.left), box.top, max(box.right, bar.right), box.bottom)
+                if (not lines[i].box.overlaps(crop) or any(a.box.overlaps(crop) for a in page.links)
+                        or any(w.box.overlaps(crop) for j, w in enumerate(parts) if j != index)):
+                    lines[i] = replace(lines[i], math_crop=True)
+                else:
+                    parts[index] = replace(fraction, inline_crop=crop, fraction=None,
+                                           crop_alt="/".join(fraction.fraction),
+                                           size=.8*(lines_i.box.bottom-lines_i.box.top))
+                    lines[i] = replace(lines_i, fragments=tuple(parts),
+                                       text=" ".join(w.text for w in parts))
+                report.records.append(dict(kind="protected_fraction", page=page.number,
+                                           line=i, bounds=vars(crop)))
+                continue
             lines[i] = lines_i
             report.records.append(dict(kind="fraction", page=page.number, line=i))
             continue
@@ -142,7 +161,7 @@ def apply_strokes(page, report, *, math=True):
                           and any(s and s.family in ("ams", "math") for s in word.styles)
                           and word.box.left <= (bar.left+bar.right)/2 <= word.box.right):
                         uncertain.add(i)
-        if len(hits) != 1:
+        if not math or len(hits) != 1:
             for i in uncertain.union(i for i, _, _ in hits):
                 lines[i] = replace(lines[i], math_crop=True)
             continue
@@ -151,4 +170,20 @@ def apply_strokes(page, report, *, math=True):
         words[j] = replace(words[j], overlines=(*words[j].overlines, k))
         lines[i] = replace(lines[i], fragments=tuple(words))
         report.records.append(dict(kind="overline", page=page.number, line=i, word=j, offset=k))
+    # Even without a usable stroke scan, stacked digits cannot safely be
+    # rendered as a decimal string. Preserve just their observed geometry.
+    for i, line in enumerate(lines):
+        for j, word in enumerate(line.fragments):
+            if not word.digit_stack or word.fraction or word.inline_crop or line.math_crop:
+                continue
+            top, bottom = word.digit_stack
+            box = Rect(min(top.left, bottom.left), top.top, max(top.right, bottom.right), bottom.bottom)
+            if (any(a.box.overlaps(box) for a in page.links)
+                    or any(w.box.overlaps(box) for w in line.fragments if w is not word)):
+                lines[i] = replace(lines[i], math_crop=True)
+            else:
+                parts = list(lines[i].fragments)
+                parts[j] = replace(word, inline_crop=box, crop_alt="stacked digits: " + ", ".join(word.text))
+                lines[i] = replace(lines[i], fragments=tuple(parts))
+            report.records.append(dict(kind="protected_stack", page=page.number, line=i, bounds=vars(box)))
     return replace(page, lines=tuple(lines))

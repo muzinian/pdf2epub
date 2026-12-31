@@ -8,9 +8,10 @@ from xml.etree.ElementTree import Element
 from .mathematics import Token, mathml, render_inline
 from .checks import CheckResult, CheckStatus
 from .configuration import read_config, setting_warning, ignore_unknown
-from .reflow import ReflowProfile
+from .reflow import ReflowProfile, parallel_symbol
 from .domain import Page, Diagnostic, GlyphStyle, Severity, RawDocument, Rect, Source, TextFragment
 from .raster_types import Crop, Images, Raster, Renderer, ScanRows
+from .recognition import Request
 from .publication import Compilation, LogicalDocument, Reference, Resource, Symbol
 
 
@@ -63,6 +64,8 @@ class CompileContext:
     jobs: int
     images: Images
     warn: WarningHandler
+    recognition: Request = Request()
+    unavailable: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -101,7 +104,7 @@ __all__ = [
     "CheckStatus",
     "ValidationPass",
     "UnsupportedLayout",
-    "RawDocument", "Page", "ReflowProfile", "GenericCompiler",
+    "RawDocument", "Page", "ReflowProfile", "GenericCompiler", "parallel_symbol",
     "TextFragment",
     "Diagnostic",
     "Severity",

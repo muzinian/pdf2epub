@@ -6,6 +6,7 @@ from html import escape
 from xml.dom import Node, minidom
 
 from .domain import Diagnostic
+from .ownership import before_correction, after_correction
 
 XHTML = "http://www.w3.org/1999/xhtml"
 EPUB = "http://www.idpf.org/2007/ops"
@@ -150,11 +151,16 @@ class Compilation:
                            details={"matches": len(hits), "anchor": anchor, "image": image}).record()
             )
             return None
+        if getattr(self, "_coverage", None):
+            self.__dict__.setdefault("_matched", set()).add(hits[0])
         return hits[0]
 
     def replace(self, node, value):
         if node is None:
             return
+        if node is value:
+            return
+        before_correction(self, node)
         if node.nodeType == Node.TEXT_NODE:
             if not isinstance(value, str) or not value:
                 raise ValueError("Expected replacement text")
@@ -162,8 +168,6 @@ class Compilation:
         elif node.localName == "img" and isinstance(value, Resource):
             node.setAttribute("src", self.add_resource(value))
         else:
-            if node is value:
-                return
             if node.hasAttribute("id") and node.getAttribute("id") != value.getAttribute("id"):
                 document = next(doc for doc in self.documents + self.navigation
                                 if doc.root.ownerDocument is node.ownerDocument)
@@ -172,6 +176,7 @@ class Compilation:
                     raise ValueError("Preserve or explicitly remap the target ID")
             node.parentNode.replaceChild(value, node)
             self._forget_outgoing(node)
+        after_correction(self)
 
     def insert(self, before, node):
         before.parentNode.insertBefore(node, before)
